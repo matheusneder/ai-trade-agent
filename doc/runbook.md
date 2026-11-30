@@ -320,7 +320,7 @@ Scope: `global` (default) or the profile name. Only the configured `TA_TELEGRAM_
     The list comes in name order, and the backup names sort by time, so `data[-1]` is the latest. The prefix leaves out any other object, such as the `policy-test.txt` of the permission test, and `--all` reads past the CLI's default of 100 items. Any other name from the list restores an older day. On 2026-11-30 the drill restored the first backup, taken at 15:58 UTC. The copy matched production as of the backup time: migration, tables, the `positions` table byte for byte, and the counts of fills, intents, orders and quotes.
 
     **If a step hangs, stop it with Ctrl+C. Never `kill` a process inside the `postgres` container.** A process started by `docker compose exec` loses its parent when its client dies, and becomes a child of PostgreSQL's main process. If it then dies from a signal, PostgreSQL restarts and drops every connection. That happened on 2026-11-30 at 16:04 UTC: the outage lasted 1 s with no data lost. But the agent lost its instance lock until it was restarted (`docker compose -f deploy/docker-compose.yml restart agent`).
-  - **Losing the VM (not rehearsed):**
+  - **Losing the VM (steps 4 and 5 rehearsed):**
     1. Build a new VM ([oci-deployment.md](oci-deployment.md), §3–5).
     2. Point the dynamic group's rule at the new instance's OCID.
     3. Do step 2 of the backup setup ([oci-deployment.md](oci-deployment.md), §9). It installs the CLI, `python3-cryptography` and the timer, but write the key from the password manager to `~/.config/trade-agent-backup.env` instead of generating a new one.
@@ -330,6 +330,13 @@ Scope: `global` (default) or the profile name. Only the configured `TA_TELEGRAM_
        - `ALTER DATABASE trade_agent_restore_test RENAME TO trade_agent`, run while connected to the `postgres` database.
        - Connect to `trade_agent` (`psql -U trade_agent -d trade_agent`). From there, run the `GRANT` and `ALTER DEFAULT PRIVILEGES` lines of the first item of this section again. The role already exists. From the `postgres` database, the schema grants would land in the wrong database, and Grafana would get *permission denied*.
     6. Start the stack (`up -d`) and run the checks of [oci-deployment.md](oci-deployment.md), §8. Apply the SigNoz dashboards again, because the new SigNoz starts empty (§6). Then delete the downloaded `~/"$name"`.
+
+    **The rehearsal, on 2026-11-30:**
+    - **Setup:** on the VM, in a throwaway `postgres:18.7` container that stood in for a new volume. It ran the same `deploy/postgres/init`, had no network and was removed afterwards.
+    - **Steps 4 and 5:** took 19 s with the 34 MB backup.
+    - **Data:** the recovered `trade_agent` matched production as of the backup time.
+    - **Grafana's access:** `grafana_ro`, with its password over TCP as Grafana connects, could read every table, including one created after the swap. Its insert was refused.
+    - **Not rehearsed:** steps 1–3 and 6 need a new VM.
 - **Deprecated APIs:** the suite's `filterwarnings = ["error"]` already fails on any warning a test triggers. After upgrading a dependency or Python, also list what the type stubs mark as deprecated and the warnings shown without failing:
 
   ```
