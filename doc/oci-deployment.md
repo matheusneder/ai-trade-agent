@@ -1,6 +1,8 @@
 # Moving the agent to Oracle Cloud (OCI)
 
-> A proposal for open decision 1 of [doc 04](04-status-and-go-live.md) (VPS provider and region) and the procedure to move the running stack there. The quotas and prices below were checked on 2026-11-26.
+> Open decision 1 of [doc 04](04-status-and-go-live.md) (VPS provider and region) and the procedure to move the running stack there. The quotas and prices below were checked on 2026-11-26.
+>
+> **Done on 2026-11-30.** The Demo agent and the whole stack run on an Always Free A1 VM in São Paulo (`sa-saopaulo-1`), with a reserved IP. The cutover took the agent down from 14:16:03 to 14:16:57 UTC. The notes "in 2026-11" below come from that move.
 
 ## 1. Why OCI
 
@@ -42,9 +44,12 @@
 2. **Upgrade the account to Pay As You Go** (*Billing & Cost Management → Upgrade and Manage Payment*).
    - Usage inside the Always Free limits stays free.
    - The upgrade raises the priority for A1 capacity: *Out of host capacity* is common in the Brazilian regions.
+   - The page opens only after the new account's provisioning ends (about half an hour after sign-up). Add the card under *Change Payment Method* first: the sign-up card is not reused. Then *Upgrade your account*.
+   - "Your upgrade is in progress" can last a day or two, and the confirmation email comes at the end. In 2026-11 it lasted more than an hour and was done within three days. Steps 3 and 4 do not wait for it.
    - Idle reclamation is not a risk for this stack either way. Oracle may reclaim an Always Free instance when, over 7 days, its CPU (95th percentile), its network and, on A1 shapes, its memory all stay below 20%. The stack's memory (about 3.8 of 12 GB, 32%) keeps it above that. User reports also say a Pay As You Go account is exempt, which Oracle's page does not state.
-3. **Create a budget** (*Billing & Cost Management → Budgets*) of US$ 1, with an alert at 100%. Any charge means something left the free allowance.
-4. **Create the network:** *Networking → Virtual cloud networks → Start VCN Wizard → Create VCN with Internet Connectivity*. Keep the public subnet's default security list, which only allows inbound TCP 22. Open nothing else: Grafana, SigNoz and PostgreSQL listen on `127.0.0.1` and are reached through an SSH tunnel (§9).
+3. **Create a budget** (*Billing & Cost Management → Budgets*) of 1, with an alert at 100% of the actual spend. Any charge means something left the free allowance. The amount is in the account's currency: a Brazilian account is billed in reais, so the budget is R$ 1.
+4. **Create the network:** *Networking → Virtual cloud networks → Actions → Start VCN Wizard → Create VCN with Internet Connectivity*. The wizard also creates a NAT gateway and a service gateway, which cost nothing. Keep the public subnet's default security list, which only allows inbound TCP 22. Open nothing else: Grafana, SigNoz and PostgreSQL listen on `127.0.0.1` and are reached through an SSH tunnel (§9).
+   - Optionally, narrow the TCP 22 rule (*Default Security List → Security rules → the rule's ⋯ → Edit*) from `0.0.0.0/0` to your IP with `/32`. If your provider changes that IP, SSH stops answering until you edit the rule again.
 
 ## 4. The VM
 
@@ -52,20 +57,29 @@
 
 | Field | Value |
 |-------|-------|
-| Image | Canonical Ubuntu, the latest LTS, `aarch64` |
-| Shape | `VM.Standard.A1.Flex`, 2 OCPUs, 12 GB |
+| Image | Canonical Ubuntu, the latest LTS (26.04 in 2026-11). With the A1 shape the console picks its `aarch64` build |
+| Shape | `VM.Standard.A1.Flex` (*Change shape → Ampere*), 2 OCPUs, 12 GB |
 | Networking | the VCN's public subnet, with a public IPv4 |
-| SSH keys | paste your public key (`ssh-keygen -t ed25519` creates one) |
+| SSH keys | *Paste public key* with your public key (`ssh-keygen -t ed25519 -f ~/.ssh/oci_trade_agent` creates one) |
 | Boot volume | 100 GB (leaves 100 GB of the free 200 GB) |
 
-If the creation fails with *Out of host capacity*, pick another fault domain or retry later. After the Pay As You Go upgrade it usually goes through.
+- After the Pay As You Go upgrade the form starts on Oracle Linux and a paid AMD shape (`VM.Standard.E5.Flex`): change both.
+- *View estimated cost* shows about R$ 22 a month for the boot volume. That estimate ignores the free allowance ("does not reflect any tier unit pricing").
+- If the creation fails with *Out of host capacity*, pick another fault domain or retry later. São Paulo has a single availability domain. In 2026-11 it refused the A1 twice before the Pay As You Go upgrade, and the first attempt after it went through.
 
-**Make the IP fixed.** The production API key will be restricted to this address (doc 01, §2.5), so it has to survive recreating the instance. An ephemeral IP is lost when the instance is terminated. To switch, go to *Instance → Attached VNICs → the VNIC → IPv4 addresses → Edit*. Set it to *No public IP*, then to *Reserved public IP → Create new*. Community reports say free accounts are limited to one reserved IP. The budget alert flags it if the IP is billed.
+**Make the IP fixed.** The production API key will be restricted to this address (doc 01, §2.5), so it has to survive recreating the instance. An ephemeral IP is lost when the instance is terminated. Community reports say free accounts are limited to one reserved IP. The budget alert flags it if the IP is billed. To switch:
+
+1. Go to *Instance → Networking → Attached VNICs → the VNIC → IP administration*, then the address's ⋯ menu.
+   - Skip that menu's *Reserve IPv4 address*: it reserves the **private** IP.
+2. Choose *Edit → No public IP → Update*.
+3. Choose *Edit* again, then *Reserved public IP → Create new Reserved IP Address*, with *Oracle* as the source, and *Update*.
+
+The address changes, so use the new one from here on.
 
 ## 5. Host setup
 
 ```bash
-ssh ubuntu@<IP>
+ssh -i ~/.ssh/oci_trade_agent ubuntu@<IP>
 sudo apt-get update && sudo apt-get -y upgrade
 sudo apt-get install -y ca-certificates curl git
 sudo install -m 0755 -d /etc/apt/keyrings
@@ -79,24 +93,38 @@ git clone https://github.com/matheusneder/ai-trade-agent.git ~/ai-trade-agent
 
 Ubuntu's unattended upgrades come on by default: security updates, no automatic reboot. After a reboot, the containers come back on their own (`restart: unless-stopped`).
 
+- The first upgrade brings a new kernel. When `/var/run/reboot-required` exists, run `sudo reboot` before anything runs on the VM.
+- Docker's repository has a release for each Ubuntu LTS. For 26.04 (`resolute`) it was there in 2026-11.
+- OCI's Ubuntu image ships iptables rules that only let TCP 22 in, and that is all this setup needs. Docker puts its own `FORWARD` chains ahead of the image's `REJECT`, so the containers talk to each other unchanged.
+
 **Copy the `.env`** from the Windows machine, from the repository root (PowerShell or Git Bash):
 
 ```bash
-scp .env ubuntu@<IP>:ai-trade-agent/.env
+scp -i ~/.ssh/oci_trade_agent .env ubuntu@<IP>:ai-trade-agent/.env
 ```
 
 On the VM, run `chmod 600 ~/ai-trade-agent/.env`, then edit the file:
 
 - Delete `DEV_JAEGER_UI`, `DEV_GRAFANA_UI_HOST` and `DEV_SIGNOZ_UI_HOST`. They are for development only.
+- Delete `TA_DATABASE_URL` and `TA_SIGNOZ_API_KEY`.
+  - The first one is for tools run on the host. It points at `localhost` with the local password, and `deploy/stack.yml` gives the agent its own.
+  - The second one belongs to the local SigNoz (§6).
 - Add `TA_POSTGRES_PASSWORD` with a strong password. PostgreSQL reads it only at the first initialization of its volume, and the VM starts from an empty one. The local default, `trade_agent_dev`, stays on the local machine.
 - Use hex passwords (`openssl rand -hex 24`) for `TA_POSTGRES_PASSWORD` and `GRAFANA_DB_PASSWORD`. `deploy/stack.yml` puts the first one into the agent's database URL without encoding, so `@`, `:`, `/`, `?`, `#` or `%` break it. `deploy/postgres/init` puts the second one inside a quoted SQL string, so a `'` breaks the first initialization.
 - Optional, but useful now that the agent runs elsewhere: `TA_HEALTHCHECK_URL` (go-live checklist).
-- `TA_SIGNOZ_API_KEY` belongs to the local SigNoz and is not used on the VM (§6).
+
+These commands do all of that on the VM. The new passwords are generated there and never printed:
+
+```bash
+cd ~/ai-trade-agent && chmod 600 .env
+sed -i -E '/^(DEV_JAEGER_UI|DEV_GRAFANA_UI_HOST|DEV_SIGNOZ_UI_HOST|TA_SIGNOZ_API_KEY|TA_DATABASE_URL|TA_POSTGRES_PASSWORD|GRAFANA_DB_PASSWORD)=/d' .env
+printf '\nTA_POSTGRES_PASSWORD=%s\nGRAFANA_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" >> .env
+```
 
 The Demo key in use is HMAC, so there is nothing else to copy. An Ed25519 key (`TA_BINANCE_KEY_TYPE=ed25519`) also needs its PEM. Copy `secrets/` and hand the folder to the container's user (uid 10001), which reads it through the read-only mount:
 
 ```bash
-scp -r secrets ubuntu@<IP>:ai-trade-agent/                       # on Windows
+scp -i ~/.ssh/oci_trade_agent -r secrets ubuntu@<IP>:ai-trade-agent/   # on Windows
 sudo chown -R 10001:10001 ~/ai-trade-agent/secrets && sudo chmod 700 ~/ai-trade-agent/secrets && sudo chmod 600 ~/ai-trade-agent/secrets/*   # on the VM
 ```
 
@@ -143,9 +171,13 @@ docker compose -f deploy/docker-compose.yml exec postgres psql -U trade_agent -d
 docker compose -f deploy/docker-compose.yml exec postgres dropdb -U trade_agent trade_agent_rehearsal
 ```
 
+Then delete the drill's three copies of the dump, as in §8. In 2026-11, with a 114 MB database:
+- **Times:** the dump took 3 s, the copy to the VM 4 s and the restore 9 s. The dump file was 25 MB.
+- **Rest of the rehearsal:** the agent's image built on the VM in about a minute, and the first `up` took about 3 minutes, mostly pulling images.
+
 ## 7. Cutover
 
-**When:** outside the hour of a 4h close (00, 04, 08, 12, 16 and 20 UTC). Start right after the `decision.cycle` log lines of a 15-minute close (:00:20, :15:20, :30:20 or :45:20). The steps take 5 to 10 minutes, and the cost is at most one skipped 15m cycle.
+**When:** outside the hour of a 4h close (00, 04, 08, 12, 16 and 20 UTC). Start right after the `decision.cycle` log lines of a 15-minute close. In 2026-11 they came about a minute after the close: around :15:55, :30:55 and :45:55, and around :01:15 on the hour. The steps take 5 to 10 minutes, and the cost is at most one skipped 15m cycle.
 
 On Windows, from the repository root:
 
@@ -166,7 +198,7 @@ On Windows, from the repository root:
    ```
 
 4. **Stop the local stack:** `docker compose -f deploy/docker-compose.yml down`. This keeps the volumes, so the local database stays as the pre-cutover copy for a rollback. It also stops the local Grafana before its *Agente sem telemetria* rule fires. From here on, do not run `up` locally with this `.env` (§2).
-5. **Copy the dump to the VM:** `scp var/cutover.dump ubuntu@<IP>:`
+5. **Copy the dump to the VM:** `scp -i ~/.ssh/oci_trade_agent var/cutover.dump ubuntu@<IP>:`
 
 On the VM:
 
@@ -192,17 +224,17 @@ On the VM:
 - **Positions:** `/status` answers with the same positions as before. Only the VM's agent polls Telegram now. `docker compose -f deploy/docker-compose.yml exec agent trade-agent lists` shows the same protections as step 1.
 - **Telemetry:** the runbook's table of checks (§1) passes. Telemetry is below 360 s, and logs and traces arrive in Grafana and SigNoz. Run the port loop there on the VM.
 - **Decisions:** the next close produces `decision.cycle` lines.
-- **Cost:** after 24 h, the budget still shows US$ 0.
+- **Cost:** after 24 h, the budget still shows 0 spent (in the account's currency, §3).
 - **Dumps:** once the checks pass, delete the three unencrypted copies of the dump. They are `var/cutover.dump` on Windows, `~/cutover.dump` on the VM and `/tmp/cutover.dump` in the VM's `postgres` container (`docker compose -f deploy/docker-compose.yml exec postgres rm /tmp/cutover.dump`). The rollback does not need them: it starts from the local volume or from a new dump.
 
-With positions open during the move, the cutover also covers the checklist's "at least one restart with open positions".
+With positions open during the move, the cutover also covers the checklist's "at least one restart with open positions". The 2026-11-30 cutover had none open, so it does not cover that item.
 
 ## 9. Operating on the VM
 
 - **Access:** SSH tunnel from Windows, on local ports that do not clash with a local stack:
 
   ```bash
-  ssh -N -L 13000:127.0.0.1:3000 -L 18080:127.0.0.1:8080 ubuntu@<IP>
+  ssh -i ~/.ssh/oci_trade_agent -N -L 13000:127.0.0.1:3000 -L 18080:127.0.0.1:8080 ubuntu@<IP>
   ```
 
   Grafana is then at `http://127.0.0.1:13000` and SigNoz at `http://127.0.0.1:18080`. For the phone, use a private network (e.g. Tailscale) instead of opening ports.
