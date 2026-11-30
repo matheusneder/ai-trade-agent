@@ -261,7 +261,7 @@ With positions open during the move, the cutover also covers the checklist's "at
 
      ```bash
      sudo apt-get install -y pipx python3-cryptography && pipx install oci-cli
-     (umask 077; python3 -c 'from cryptography.fernet import Fernet; print("TA_BACKUP_KEY=" + Fernet.generate_key().decode())' > ~/.config/trade-agent-backup.env)
+     (umask 077; mkdir -p ~/.config && python3 -c 'from cryptography.fernet import Fernet; print("TA_BACKUP_KEY=" + Fernet.generate_key().decode())' > ~/.config/trade-agent-backup.env)
      sudo cp ~/ai-trade-agent/deploy/backup/trade-agent-backup.{service,timer} /etc/systemd/system/
      sudo systemctl daemon-reload && sudo systemctl enable --now trade-agent-backup.timer
      ```

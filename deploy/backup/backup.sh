@@ -11,6 +11,7 @@ export PATH="$HOME/.local/bin:$PATH" OCI_CLI_AUTH=instance_principal
 
 cd "$(dirname "$0")/../.."
 container=$(docker compose -f deploy/docker-compose.yml ps -q postgres)
+: "${container:?the postgres container is not running}"
 name="trade_agent-$(date -u +%Y%m%dT%H%M%SZ).dump.enc"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
