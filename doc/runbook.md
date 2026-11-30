@@ -43,7 +43,7 @@ The periodic tasks (risk, telemetry, news and heartbeat) run right at startup an
 
 Grafana listens only on `127.0.0.1:3000`. On a VPS, use a tunnel: `ssh -L 3000:127.0.0.1:3000 user@vps`, or the Cloudflare tunnel ([oci-deployment.md](oci-deployment.md), §10).
 
-**Where the agent runs:** since 2026-11-30, on the OCI VM. The commands in this runbook run there, in `~/ai-trade-agent`. For access (an SSH tunnel to Grafana on 13000 and SigNoz on 18080), updates and rollback, see [oci-deployment.md](oci-deployment.md), §9. The Windows checkout keeps the lab, the tests and the dashboard generators. Its stack stays down: bringing it up with the same `.env` starts a second agent on the same Binance account.
+**Where the agent runs:** since 2026-11-30, on the OCI VM. The commands in this runbook run there, in `~/ai-trade-agent`. For access (an SSH tunnel to Grafana on 13000 and SigNoz on 18080), updates and rollback, see [oci-deployment.md](oci-deployment.md), §9. For HTTPS from any browser, through the Cloudflare tunnel, see §10 there. The Windows checkout keeps the lab, the tests and the dashboard generators. Its stack stays down: bringing it up with the same `.env` starts a second agent on the same Binance account.
 
 ### 1.1 Logs and the DEBUG level
 

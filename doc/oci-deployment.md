@@ -279,7 +279,9 @@ Both UIs open from any browser, with no port opened on the VM or in the security
 - **Why this way:** on 2026-11-30 it was compared with two others.
   - Tailscale Funnel needs no domain, but leaves the login pages open to the whole internet and puts SigNoz on port 8443.
   - Caddy with Let's Encrypt opens ports 80 and 443 and needs its own layer in front of the logins.
-- **The trade-off:** Cloudflare ends the TLS, so it sees the traffic of both UIs.
+- **The trade-offs:**
+  - Cloudflare ends the TLS, so it sees the traffic of both UIs.
+  - The routes live in the Cloudflare dashboard, and `cloudflared` sits on both compose networks. Whoever controls the Cloudflare account could route a hostname to a service with no login of its own, such as Loki, ClickHouse or PostgreSQL. Turn on two-factor sign-in for that account, and keep non-default passwords on Grafana and SigNoz.
 - **Needs:** a domain whose DNS is on Cloudflare, since a tunnel's public hostnames only exist in a Cloudflare zone, and a Cloudflare Zero Trust organization on the Free plan (up to 50 users).
 
 **In the Cloudflare dashboard:**
@@ -297,6 +299,8 @@ Both UIs open from any browser, with no port opened on the VM or in the security
    |----------|---------|
    | `grafana.<domain>` | `HTTP`, `grafana:3000` |
    | `signoz.<domain>` | `HTTP`, `signoz-signoz-0:8080` |
+
+   On each hostname, also turn on *Protect with Access* (in its *Access* settings), with the team name and the application's AUD tag. The connector then refuses any request without a valid Access token, so a deleted or misconfigured Access application does not leave the logins open.
 
 **On the VM:**
 
@@ -322,4 +326,4 @@ Both UIs open from any browser, with no port opened on the VM or in the security
 - After the PIN, each UI asks for its own login.
 - The VM's security list and iptables still allow only TCP 22.
 
-**Turn it off:** set `CLOUDFLARE_TUNNEL=0` and run `docker compose -f deploy/docker-compose.yml up -d --no-deps cloudflared`, which removes the container. If the token leaks, delete the tunnel in the dashboard and create a new one: the token is the tunnel's only credential.
+**Turn it off:** set `CLOUDFLARE_TUNNEL=0` and delete `GRAFANA_ROOT_URL`, so the alert links stop pointing to an address that no longer answers. Then run `docker compose -f deploy/docker-compose.yml up -d --no-deps cloudflared grafana`, which removes the tunnel's container and recreates Grafana. To retire it for good, also delete the tunnel and the Access application in the dashboard. If the token leaks, delete the tunnel and create a new one: the token is the tunnel's only credential.

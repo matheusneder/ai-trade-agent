@@ -19,7 +19,8 @@ def test_cloudflare_tunnel_is_off_by_default_and_publishes_no_port() -> None:
     assert re.fullmatch(r"cloudflare/cloudflared:\d{4}\.\d+\.\d+", tunnel["image"])  # pinned
     assert "ports" not in tunnel
     assert tunnel["environment"]["TUNNEL_TOKEN"] == "secret"
-    assert "secret" not in " ".join(tunnel["command"])  # docker ps shows the command
+    # no token in the command, which docker ps shows; no self-update inside the container
+    assert tunnel["command"] == ["tunnel", "--no-autoupdate", "run"]
     assert set(tunnel["networks"]) == {"default", "signoz-network"}
     assert "default" in on["grafana"]["networks"]
     assert "signoz-network" in on["signoz-signoz-0"]["networks"]

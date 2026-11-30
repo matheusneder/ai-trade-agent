@@ -157,9 +157,9 @@ services:
   # one-time PIN, sent by email to the allowed addresses, before a request reaches either UI.
   # The public hostnames (http://grafana:3000 and http://signoz-signoz-0:8080) and the Access
   # policy are set in the Cloudflare dashboard and bound to the tunnel's token.
-  # Turn on: CLOUDFLARE_TUNNEL=1 and CLOUDFLARE_TUNNEL_TOKEN in the root .env, then
-  # `docker compose -f deploy/docker-compose.yml up -d --no-deps cloudflared`. Off, no container
-  # is created (zero replicas).
+  # Turn on: CLOUDFLARE_TUNNEL=1, CLOUDFLARE_TUNNEL_TOKEN and GRAFANA_ROOT_URL in the root .env,
+  # then `docker compose -f deploy/docker-compose.yml up -d --no-deps cloudflared grafana`. Off,
+  # no container is created (zero replicas).
   cloudflared:
     image: cloudflare/cloudflared:2026.11.2
     restart: unless-stopped
