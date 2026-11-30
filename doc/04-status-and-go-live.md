@@ -32,7 +32,7 @@ The agent has been **paper trading in Demo Mode** since 2026-09-29, with the ord
 - [ ] External heartbeat configured (`TA_HEALTHCHECK_URL`, empty today) and tested with the machine off.
 - [ ] Agent on a VPS in an allowed region, with at least one restart with open positions. The VPS part is done: OCI São Paulo since 2026-11-30 ([oci-deployment.md](oci-deployment.md)). The move had no position open, so the restart with open positions is still to do.
 - [ ] Production key with withdrawals disabled, IP-restricted and Spot only.
-- [ ] Automated, encrypted, off-machine backup, with a tested restore (today only the runbook's manual `pg_dump`).
+- [x] Automated, encrypted, off-machine backup, with a tested restore. Since 2026-11-30 the VM backs up daily, encrypted, to an OCI Object Storage bucket kept for 30 days. The restore drill passed the same day (runbook, §4).
 - [ ] Runbook reviewed.
 
 After the *go-live*: start with one profile and small capital (an amount you accept losing entirely) and increase it in steps, only after weeks within the risk limits at each step.
@@ -57,7 +57,7 @@ After the *go-live*: start with one profile and small capital (an amount you acc
 | Item | Amount | Note |
 |------|--------|------|
 | Claude API | US$ 15–130 | Observed on Demo: from US$ 0.52 to 4.25 per day (2026-09-29 to 2026-10-03). Cap of US$ 5/day (`config/research.yaml`) |
-| VPS | US$ 0 | OCI Always Free A1 (2 OCPUs, 12 GB) since 2026-11-30, on a Pay As You Go account kept inside the free allowance, with a budget alert at R$ 1 ([oci-deployment.md](oci-deployment.md)) |
+| VPS | US$ 0 | OCI Always Free A1 (2 OCPUs, 12 GB) since 2026-11-30, on a Pay As You Go account kept inside the free allowance, with a budget alert at R$ 1 ([oci-deployment.md](oci-deployment.md)). The daily backups use the free Object Storage (about 1 GB of 10 GB) |
 | Healthchecks.io, Grafana, Loki, Jaeger, SigNoz, Postgres | US$ 0 | Free tier and open source software |
 | Trading fees | Variable | Typically 0.1% per side on a regular account. **It is the main cost of an active strategy** |
 
@@ -86,7 +86,7 @@ After the *go-live*: start with one profile and small capital (an amount you acc
 
 - Correlation between the analyst's sentiment and the return of the following days.
 - Extra research triggers: a strong BTC move, a burst of news about an asset in the portfolio, or a stale reading before an entry.
-- An automatic daily report on Telegram and a scheduled backup.
+- An automatic daily report on Telegram.
 - A mean-reversion setup for a sideways regime.
 - An ML *ranking* model (e.g. LightGBM) trained offline, as one more score.
 - Multi-agent research with a *bull/bear* debate, only if the A/B shows a gain from the single analyst.
