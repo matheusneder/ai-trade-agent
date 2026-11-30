@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily backup of the trade_agent database
+
+[Timer]
+# Between the 00 and 04 UTC 4h closes, clear of the :45:20 15m cycle.
+OnCalendar=*-*-* 02:40:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

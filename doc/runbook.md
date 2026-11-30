@@ -280,7 +280,7 @@ Scope: `global` (default) or the profile name. Only the configured `TA_TELEGRAM_
 
   The export is read-only, needs only `TA_DATABASE_URL` and prints a summary (decisions per profile, quotes, distinct symbols, first and last instant, `dropped_candidates`). `--profiles name ...` narrows it, and is needed when a profile recorded in the interval no longer exists in `config/profiles.yaml`: `lab.paper` stops at its decisions otherwise. The replay is not a profitability approval, and research and infrastructure costs come off separately (`scripts.economic_report`).
   - **Settings:** `TA_TAPE_ENABLED=false` registers nothing (no table written, no request added). `TA_TAPE_QUOTE_RETENTION_DAYS` (120) prunes the quotes once per UTC day; decisions are not pruned. `TA_TAPE_WATCH_WINDOW_DAYS` overrides how long a symbol stays watched after its last setup (default: the longest enabled `max_holding` plus one day). Recreate the agent after changing them (`restart` does not read the `.env` again).
-  - **Expected growth:** quotes are 1,440 rows per day per watched symbol, so 30 symbols give 43,200 rows per day, 5.2 million at 120 days. Measured with synthetic rows at the Demo's rate of 90 cycles a day with 46 candidates each: quotes 4.4 MB per day on disk and 0.46 MB in the dump, which stop growing at the retention (531 MB and 55 MB); decisions 0.73 MB per day on disk and 0.39 MB in the dump, which do not stop (88 MB and 46 MB at 120 days, about 270 MB and 140 MB per year). The database had 20 MB before the tape. `scripts.backup` keeps the whole dump in memory and peaks at about six times its size (640 MB for 100 MB); `pg_dump | gzip` below streams. Lower the retention if that does not fit the host.
+  - **Expected growth:** quotes are 1,440 rows per day per watched symbol, so 30 symbols give 43,200 rows per day, 5.2 million at 120 days. Measured with synthetic rows at the Demo's rate of 90 cycles a day with 46 candidates each: quotes 4.4 MB per day on disk and 0.46 MB in the dump, which stop growing at the retention (531 MB and 55 MB); decisions 0.73 MB per day on disk and 0.39 MB in the dump, which do not stop (88 MB and 46 MB at 120 days, about 270 MB and 140 MB per year). The database had 20 MB before the tape. `scripts.backup`, which the daily backup uses (below), keeps the whole dump in memory and peaks at about six times its size (640 MB for 100 MB; the dump had 25 MB on 2026-11-30). Lower the retention if that does not fit the host.
   - **Checking it:** the size of the tables and the symbols watched in the last hour:
 
     ```
@@ -289,7 +289,47 @@ Scope: `global` (default) or the profile name. Only the configured `TA_TELEGRAM_
 
     The warnings `decision.tape_failed` and `tape.quotes_failed` in the logs mean a gap in the tape, with no effect on trading.
   - **Size of a tape:** about 22 MB of JSONL per day at those rates, 80% of it decisions, and `lab.paper` reads the file into memory: 30 days (670 MB) took 22 s and 1.5 GB. Prefer shorter intervals; two exports do not add up, because each replay starts from empty accounts.
-- **Backup:** `docker compose ... exec postgres pg_dump -U trade_agent trade_agent | gzip > backup.sql.gz`, kept off the VPS.
+- **Backup (on the VM):** a systemd timer runs `deploy/backup/backup.sh` every day at 02:40 UTC. The script works in three steps:
+  - **Dump:** `pg_dump -Fc` of `trade_agent`, inside the `postgres` container.
+  - **Encrypt:** `scripts.backup` encrypts the dump in memory with `TA_BACKUP_KEY`, read from `~/.config/trade-agent-backup.env` (mode 600). The key is kept out of the `.env`, which the agent receives whole.
+  - **Upload:** the OCI CLI puts `trade_agent-<UTC time>.dump.enc` in the private bucket `trade-agent-backups` (`sa-saopaulo-1`). It signs in as the instance (instance principal), so no OCI credential is stored on the VM.
+
+  Only the encrypted file reaches the disk, in a temporary folder deleted after the upload. A lifecycle rule deletes objects after 30 days. The VM can create and read objects in the bucket, but cannot overwrite or delete them. The bucket shares the VM's OCI account and region, so losing the account loses both. The setup is in [oci-deployment.md](oci-deployment.md), §9.
+  - **The key** has a copy in the password manager: without it no backup can be read, and the VM's copy goes with the VM.
+  - **Checking it:**
+    - `systemctl list-timers trade-agent-backup.timer` shows the last and the next run.
+    - `journalctl -u trade-agent-backup -n 20` shows the `uploaded ...` line or the error.
+    - The bucket's object list in the console shows what was stored.
+
+    A failed run shows in `systemctl --failed`, but nothing alerts on it. To get alerts, add `TA_BACKUP_HEALTHCHECK_URL` to the same file: a Healthchecks.io check with a 1-day period, which the script pings after each upload. Without an alert, a job that stays broken for 30 days leaves the bucket empty, because the lifecycle rule keeps deleting.
+  - **Backup now:** `sudo systemctl start trade-agent-backup` returns when the upload ends. On 2026-11-30 that took 8 s for 34 MB, with a memory peak of 207 MB.
+  - **Restore drill:** into a throwaway database on the VM. `scripts.backup` decrypts in memory and refuses a target that does not end in `_restore_test` or is not empty. The drill restores without grants (`--no-privileges`).
+
+    ```bash
+    cd ~/ai-trade-agent
+    export OCI_CLI_AUTH=instance_principal PATH=$HOME/.local/bin:$PATH
+    name=$(oci os object list --bucket-name trade-agent-backups --prefix trade_agent- --all --query 'data[-1].name' --raw-output)
+    oci os object get --bucket-name trade-agent-backups --name "$name" --file ~/"$name"
+    docker compose -f deploy/docker-compose.yml exec postgres createdb -U trade_agent trade_agent_restore_test
+    TA_BACKUP_KEY=$(sed -n 's/^TA_BACKUP_KEY=//p' ~/.config/trade-agent-backup.env) python3 -m scripts.backup restore-drill --container "$(docker compose -f deploy/docker-compose.yml ps -q postgres)" --database trade_agent_restore_test --user trade_agent --archive ~/"$name"
+    docker compose -f deploy/docker-compose.yml exec postgres psql -U trade_agent -d trade_agent_restore_test -c "select version_num from alembic_version" -c "select count(*) from positions"
+    docker compose -f deploy/docker-compose.yml exec postgres dropdb -U trade_agent trade_agent_restore_test
+    rm ~/"$name"
+    ```
+
+    The list comes in name order, and the backup names sort by time, so `data[-1]` is the latest. The prefix leaves out any other object, such as the `policy-test.txt` of the permission test, and `--all` reads past the CLI's default of 100 items. Any other name from the list restores an older day. On 2026-11-30 the drill restored the first backup, taken at 15:58 UTC. The copy matched production as of the backup time: migration, tables, the `positions` table byte for byte, and the counts of fills, intents, orders and quotes.
+
+    **If a step hangs, stop it with Ctrl+C. Never `kill` a process inside the `postgres` container.** A process started by `docker compose exec` loses its parent when its client dies, and becomes a child of PostgreSQL's main process. If it then dies from a signal, PostgreSQL restarts and drops every connection. That happened on 2026-11-30 at 16:04 UTC: the outage lasted 1 s with no data lost. But the agent lost its instance lock until it was restarted (`docker compose -f deploy/docker-compose.yml restart agent`).
+  - **Losing the VM (not rehearsed):**
+    1. Build a new VM ([oci-deployment.md](oci-deployment.md), §3–5).
+    2. Point the dynamic group's rule at the new instance's OCID.
+    3. Do step 2 of the backup setup ([oci-deployment.md](oci-deployment.md), §9). It installs the CLI, `python3-cryptography` and the timer, but write the key from the password manager to `~/.config/trade-agent-backup.env` instead of generating a new one.
+    4. Start only PostgreSQL (`docker compose -f deploy/docker-compose.yml up -d postgres`). Run the drill above without the `dropdb` and `rm` lines.
+    5. Swap the restored copy in:
+       - `dropdb trade_agent` (empty on a new volume).
+       - `ALTER DATABASE trade_agent_restore_test RENAME TO trade_agent`, run while connected to the `postgres` database.
+       - Connect to `trade_agent` (`psql -U trade_agent -d trade_agent`). From there, run the `GRANT` and `ALTER DEFAULT PRIVILEGES` lines of the first item of this section again. The role already exists. From the `postgres` database, the schema grants would land in the wrong database, and Grafana would get *permission denied*.
+    6. Start the stack (`up -d`) and run the checks of [oci-deployment.md](oci-deployment.md), §8. Apply the SigNoz dashboards again, because the new SigNoz starts empty (§6). Then delete the downloaded `~/"$name"`.
 - **Deprecated APIs:** the suite's `filterwarnings = ["error"]` already fails on any warning a test triggers. After upgrading a dependency or Python, also list what the type stubs mark as deprecated and the warnings shown without failing:
 
   ```

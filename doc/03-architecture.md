@@ -146,7 +146,7 @@ deploy/
 | `record_quotes` | 1 min, unless `TA_TAPE_ENABLED=false` | The A/B tape's quotes: bid/ask of its watch-list in `tape_quotes`, from one `book_tickers()` (weight 4; none with an empty watch-list), and the prune of the quotes past their retention once per UTC day (D-050) |
 | `telegram` | continuous (*long polling*) | Operator commands (§12.3, D-022) |
 
-The periodic tasks already run at startup, after the initial reconciliation. There is no automatic daily report or scheduled backup yet: the backup is manual (runbook, §4).
+The periodic tasks already run at startup, after the initial reconciliation. There is no automatic daily report yet. The daily backup runs outside the agent, as a systemd timer on the VM (runbook, §4).
 
 If the process restarts in the middle of a `decision_cycle`, the cycle can be redone safely: the already recorded intents and the deterministic IDs prevent duplicate orders, and an asset with an active position does not get a new entry (the "one asset at a time" rule and the pre-trade checks).
 
@@ -647,7 +647,7 @@ Only one authorized `chat_id`. Every command is audited in `events`.
 - **Network:** every published port listens only on `127.0.0.1` (a test guarantees it). The only exceptions are opt-in and for development: `DEV_GRAFANA_UI_HOST` and `DEV_SIGNOZ_UI_HOST` open the Grafana and SigNoz UIs to the local network (runbook, §1). On a VPS, access is through an SSH tunnel or Tailscale, with key-only SSH, a firewall and automatic security updates.
 - **Docker API:** only the collectors (Alloy and `container-metrics`) reach it, through a read-only proxy on an internal network, because inspecting a container shows its environment variables. No service other than the proxy mounts `docker.sock`.
 - **Grafana:** reads the database with a read-only user (`grafana_ro`).
-- **Backups:** still manual (`pg_dump`, runbook §4). An encrypted daily off-machine backup, with a restore test, is part of the *go-live* (doc 04).
+- **Backups:** daily, to a private OCI Object Storage bucket (runbook, §4). They are encrypted with a Fernet key that is kept apart from the bucket. The VM signs in as an instance principal, which can create objects but cannot overwrite or delete them.
 - **Audit trail:** decision cycles, Telegram commands and state changes are recorded in `events`.
 
 ## 14. Deployment

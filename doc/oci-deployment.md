@@ -244,7 +244,30 @@ With positions open during the move, the cutover also covers the checklist's "at
 - **Rollback:** stop the VM's agent first (`docker compose -f deploy/docker-compose.yml stop agent` on the VM).
   - If it has not opened or closed a position yet, `docker compose -f deploy/docker-compose.yml up -d` on Windows resumes from the pre-cutover database, and the reconciliation catches up with Binance.
   - Otherwise, reverse §7: dump on the VM and restore locally into a new, empty volume.
+- **Backup:** the database is backed up daily, encrypted, to Object Storage. The runbook (§4) covers the checks and the restore. The one-time setup, done on 2026-11-30, stays inside the Always Free allowance: a Pay As You Go account gets 10 GB of Standard storage and 50,000 requests a month, and the backups use about 1 GB and 60 requests.
+  1. **In the console** (home region, root compartment):
+     - **Bucket** `trade-agent-backups`: Standard tier, Oracle-managed keys, private, no versioning.
+     - **Dynamic group** `trade-agent-vm` (*Identity & Security → Domains → Default → Dynamic groups*), with the single rule `instance.id = '<the instance's OCID>'`. The OCID is on the instance's page, or comes from `curl -s -H "Authorization: Bearer Oracle" http://169.254.169.254/opc/v2/instance/id` on the VM.
+     - **Policy** `trade-agent-backup` (*Identity & Security → Policies*, manual editor). The VM can create and read objects in the bucket, but cannot overwrite or delete them. On 2026-11-30 an overwrite and a delete from the VM both got 404. The third statement lets Object Storage apply the lifecycle rule, so create the policy before the rule. Afterwards, check that the policy's *Statements* tab lists all three: on 2026-11-30 the editor saved only the first two, and the third went in through *Edit Policy Statements*.
+
+       ```
+       Allow dynamic-group trade-agent-vm to read objects in tenancy where target.bucket.name = 'trade-agent-backups'
+       Allow dynamic-group trade-agent-vm to manage objects in tenancy where all {target.bucket.name = 'trade-agent-backups', request.permission = 'OBJECT_CREATE'}
+       Allow service objectstorage-sa-saopaulo-1 to manage object-family in tenancy
+       ```
+
+     - **Lifecycle rule** (on the bucket's *Policies* tab, *Lifecycle policy rules → Create rule*): `delete-after-30-days`, target *Objects*, action *Delete*, 30 days.
+  2. **On the VM:** install the OCI CLI and create the key file. Copy the key to the password manager (`cat ~/.config/trade-agent-backup.env`). Then install the timer:
+
+     ```bash
+     sudo apt-get install -y pipx python3-cryptography && pipx install oci-cli
+     (umask 077; mkdir -p ~/.config && python3 -c 'from cryptography.fernet import Fernet; print("TA_BACKUP_KEY=" + Fernet.generate_key().decode())' > ~/.config/trade-agent-backup.env)
+     sudo cp ~/ai-trade-agent/deploy/backup/trade-agent-backup.{service,timer} /etc/systemd/system/
+     sudo systemctl daemon-reload && sudo systemctl enable --now trade-agent-backup.timer
+     ```
+
+     A change to the unit files reaches the VM only after you copy them again and run `daemon-reload`. A change to `backup.sh` arrives with `git pull`.
+  3. **Test it:** run one backup and the restore drill (runbook, §4).
 - **Still open in the go-live checklist (doc 04, §2):**
-  - The automated, encrypted, off-machine backup. OCI Object Storage has an Always Free allowance, and `scripts.backup` encrypts.
   - The production key restricted to the reserved IP.
   - The heartbeat tested with the machine off.
