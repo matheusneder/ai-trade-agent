@@ -6,7 +6,7 @@
 
 Every part of the architecture (doc 03) is implemented: exchange and execution, persistence and recovery, universe, signals, profiles and lab, LLM analyst, risk and Telegram, and observability.
 
-The agent has been **paper trading in Demo Mode** since 2026-09-29, with the order lock on (`TA_TRADING_ENABLED=true`): the orders are real on Demo. The machine is a Windows box with Rancher Desktop, not a VPS yet. The profiles in use are `swing_trend` and `momentum_alpha` (doc 03, §8).
+The agent has been **paper trading in Demo Mode** since 2026-09-29, with the order lock on (`TA_TRADING_ENABLED=true`): the orders are real on Demo. Since 2026-11-30 it runs on an OCI Always Free VM in São Paulo ([oci-deployment.md](oci-deployment.md)). Before that it ran on a Windows box with Rancher Desktop. The profiles in use are `swing_trend` and `momentum_alpha` (doc 03, §8).
 
 | Validation | Result |
 |------------|--------|
@@ -30,7 +30,7 @@ The agent has been **paper trading in Demo Mode** since 2026-09-29, with the ord
 - [ ] Risk-adjusted result, after fees, compared with BTC *buy & hold* and with a "pure TA" clone of each profile (`llm.weight = 0`), with an explicit decision on the LLM's weight. The comparison has its data source since D-050: the agent records the A/B tape, and `lab.paper` replays it with a pure-TA and a TA + LLM account (runbook, §4). **The comparison has not been run yet.**
 - [ ] Every circuit breaker tested; `/halt` and `/flatten` tested from the phone.
 - [ ] External heartbeat configured (`TA_HEALTHCHECK_URL`, empty today) and tested with the machine off.
-- [ ] Agent on a VPS in an allowed region, with at least one restart with open positions.
+- [ ] Agent on a VPS in an allowed region, with at least one restart with open positions. The VPS part is done: OCI São Paulo since 2026-11-30 ([oci-deployment.md](oci-deployment.md)). The move had no position open, so the restart with open positions is still to do.
 - [ ] Production key with withdrawals disabled, IP-restricted and Spot only.
 - [ ] Automated, encrypted, off-machine backup, with a tested restore (today only the runbook's manual `pg_dump`).
 - [ ] Runbook reviewed.
@@ -57,7 +57,7 @@ After the *go-live*: start with one profile and small capital (an amount you acc
 | Item | Amount | Note |
 |------|--------|------|
 | Claude API | US$ 15–130 | Observed on Demo: from US$ 0.52 to 4.25 per day (2026-09-29 to 2026-10-03). Cap of US$ 5/day (`config/research.yaml`) |
-| VPS | US$ 20–40 | Not contracted yet; with SigNoz, it needs at least 8 GB of RAM (doc 03, §14) |
+| VPS | US$ 0 | OCI Always Free A1 (2 OCPUs, 12 GB) since 2026-11-30, on a Pay As You Go account kept inside the free allowance, with a budget alert at R$ 1 ([oci-deployment.md](oci-deployment.md)) |
 | Healthchecks.io, Grafana, Loki, Jaeger, SigNoz, Postgres | US$ 0 | Free tier and open source software |
 | Trading fees | Variable | Typically 0.1% per side on a regular account. **It is the main cost of an active strategy** |
 
@@ -76,7 +76,7 @@ After the *go-live*: start with one profile and small capital (an amount you acc
 
 ## 6. Open decisions
 
-1. **VPS:** provider and region. Proposed on 2026-11-26: OCI Always Free Ampere A1 (2 OCPUs, 12 GB) in São Paulo or Vinhedo, with the move procedure in [oci-deployment.md](oci-deployment.md).
+1. **VPS:** decided and done. The agent runs on OCI Always Free Ampere A1 (2 OCPUs, 12 GB) in São Paulo (`sa-saopaulo-1`) since 2026-11-30, with a reserved IP. The procedure and the move's notes are in [oci-deployment.md](oci-deployment.md).
 2. **Production account:** dedicated account and initial capital.
 3. **LLM weight:** depends on the "pure TA" × "TA + LLM" A/B. Its data source exists since D-050 (the tape the agent records, replayed by `lab.paper`); the comparison still has to be run on it.
 4. **Alert channel:** only Telegram, or e-mail too (through Healthchecks.io)?
