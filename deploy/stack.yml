@@ -1,7 +1,8 @@
 # Services of the local/VPS deployment. Start them through deploy/docker-compose.yml, which
 # includes this file with the variables of the root .env:
 #   docker compose -f deploy/docker-compose.yml up -d
-# Ports published only on 127.0.0.1: on a VPS, reach Grafana through an SSH tunnel.
+# Ports published only on 127.0.0.1: on a VPS, reach Grafana through an SSH tunnel or through
+# the Cloudflare tunnel (cloudflared, below).
 
 # Log rotation on the host (Alloy reads from here and sends to Loki, which keeps 30 days).
 x-logging: &logging
@@ -78,6 +79,9 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      # The address in the links Grafana builds, such as those in the Telegram alerts. Behind the
+      # Cloudflare tunnel (cloudflared, below), its public URL; unset, Grafana's own default.
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000/}
       # The image's bundled plugins, not newer ones downloaded at each start: while one is being
       # replaced, its queries fail with plugin.notRegistered, alert rules included (D-049)
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
@@ -144,6 +148,27 @@ services:
       - "127.0.0.1:16686:16686"
     deploy:
       replicas: ${DEV_JAEGER_UI:-0}   # 0 = off (default); 1 = on
+    logging: *logging
+
+  # ── THE VM ONLY: OFF BY DEFAULT ──────────────────────────────────────────────────────────────
+  # The Grafana and SigNoz UIs over HTTPS from any browser (doc/oci-deployment.md, §10). The
+  # tunnel is an outbound connection to Cloudflare, so no port opens on the host or in the OCI
+  # security list. Cloudflare holds the certificate and renews it. Cloudflare Access asks for a
+  # one-time PIN, sent by email to the allowed addresses, before a request reaches either UI.
+  # The public hostnames (http://grafana:3000 and http://signoz-signoz-0:8080) and the Access
+  # policy are set in the Cloudflare dashboard and bound to the tunnel's token.
+  # Turn on: CLOUDFLARE_TUNNEL=1 and CLOUDFLARE_TUNNEL_TOKEN in the root .env, then
+  # `docker compose -f deploy/docker-compose.yml up -d --no-deps cloudflared`. Off, no container
+  # is created (zero replicas).
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}   # here, and not in the command, which docker ps shows
+    networks: [default, signoz-network]   # grafana is on default, signoz-signoz-0 on signoz-network
+    deploy:
+      replicas: ${CLOUDFLARE_TUNNEL:-0}   # 0 = off (default); 1 = on
     logging: *logging
 
   # Container logs: Alloy collects → Loki stores → Grafana queries ("Logs" dashboard).

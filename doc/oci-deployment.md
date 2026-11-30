@@ -237,7 +237,7 @@ With positions open during the move, the cutover also covers the checklist's "at
   ssh -i ~/.ssh/oci_trade_agent -N -L 13000:127.0.0.1:3000 -L 18080:127.0.0.1:8080 ubuntu@<IP>
   ```
 
-  Grafana is then at `http://127.0.0.1:13000` and SigNoz at `http://127.0.0.1:18080`. For the phone, use a private network (e.g. Tailscale) instead of opening ports.
+  Grafana is then at `http://127.0.0.1:13000` and SigNoz at `http://127.0.0.1:18080`. From the phone or any other browser, use the Cloudflare tunnel (§10), which opens no port either.
 - **Updates:** the runbook's procedures (§1 and §4) run unchanged on the VM, with `git pull` in `~/ai-trade-agent`.
 - **Configuration:** changes to `config/` go through a PR and a pull, never an edit on the VM, because the agent mounts that checkout's `config/`.
 - **What stays on the development machine:** the lab, the tests and the dashboard generators. The VM only runs the stack.
@@ -271,3 +271,55 @@ With positions open during the move, the cutover also covers the checklist's "at
 - **Still open in the go-live checklist (doc 04, §2):**
   - The production key restricted to the reserved IP.
   - The heartbeat tested with the machine off.
+
+## 10. Grafana and SigNoz over HTTPS (Cloudflare Tunnel)
+
+Both UIs open from any browser, with no port opened on the VM or in the security list. The `cloudflared` service of `deploy/stack.yml` keeps an outbound tunnel to Cloudflare. Cloudflare serves the HTTPS with its own certificate, which it renews, and relays each request through the tunnel to `grafana:3000` or `signoz-signoz-0:8080`. Cloudflare Access sits in front: a browser reaches either login page only after a one-time PIN, emailed to an allowed address. The logins of Grafana and SigNoz still apply after it. The SSH tunnel (§9) keeps working alongside.
+
+- **Why this way:** on 2026-11-30 it was compared with two others.
+  - Tailscale Funnel needs no domain, but leaves the login pages open to the whole internet and puts SigNoz on port 8443.
+  - Caddy with Let's Encrypt opens ports 80 and 443 and needs its own layer in front of the logins.
+- **The trade-off:** Cloudflare ends the TLS, so it sees the traffic of both UIs.
+- **Needs:** a domain whose DNS is on Cloudflare, since a tunnel's public hostnames only exist in a Cloudflare zone, and a Cloudflare Zero Trust organization on the Free plan (up to 50 users).
+
+**In the Cloudflare dashboard:**
+
+1. **The domain:** add it (Free plan) and point its nameservers, at the registrar, to the two Cloudflare shows. Go on when the zone is *Active*. A domain registered at Cloudflare is already there.
+2. **Zero Trust:** open it, choose the team name and the Free plan.
+3. **The tunnel:** *Networks → Tunnels → Create a tunnel → Cloudflared*, named `trade-agent`. Copy the token from the install command it shows (the string after `--token`) and skip the install: the compose service runs the connector.
+4. **The Access application,** before the hostnames, so they never answer without it: *Access → Applications → Add an application → Self-hosted*, named `trade-agent`.
+   - Destinations: `grafana.<domain>` and `signoz.<domain>`.
+   - Policy: action *Allow*, include *Emails* with the allowed addresses.
+   - Login method: *One-time PIN*. Session duration: 24 hours.
+5. **The public hostnames,** on the tunnel's page. Cloudflare creates the DNS records.
+
+   | Hostname | Service |
+   |----------|---------|
+   | `grafana.<domain>` | `HTTP`, `grafana:3000` |
+   | `signoz.<domain>` | `HTTP`, `signoz-signoz-0:8080` |
+
+**On the VM:**
+
+6. Add to `~/ai-trade-agent/.env`:
+
+   ```bash
+   CLOUDFLARE_TUNNEL=1
+   CLOUDFLARE_TUNNEL_TOKEN=<the tunnel's token>
+   GRAFANA_ROOT_URL=https://grafana.<domain>/
+   ```
+
+7. Start the tunnel, and recreate Grafana with its public address, which then goes into the links of its Telegram alerts. `--no-deps` leaves the agent running: it receives the whole `.env` too, and takes the new variables, which it does not use, at its next deploy.
+
+   ```bash
+   cd ~/ai-trade-agent && git pull
+   docker compose -f deploy/docker-compose.yml up -d --no-deps cloudflared grafana
+   docker compose -f deploy/docker-compose.yml logs cloudflared | grep -i "registered tunnel connection"
+   ```
+
+**Checks:**
+
+- In a private window, `https://grafana.<domain>` and `https://signoz.<domain>` first show Cloudflare Access's email page, not the UI's login. An address outside the policy gets no PIN.
+- After the PIN, each UI asks for its own login.
+- The VM's security list and iptables still allow only TCP 22.
+
+**Turn it off:** set `CLOUDFLARE_TUNNEL=0` and run `docker compose -f deploy/docker-compose.yml up -d --no-deps cloudflared`, which removes the container. If the token leaks, delete the tunnel in the dashboard and create a new one: the token is the tunnel's only credential.

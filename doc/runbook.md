@@ -41,7 +41,7 @@ for p in 3000 8080 14318; do curl -s -o /dev/null -m 5 -w "$p: %{http_code}\n" h
 
 The periodic tasks (risk, telemetry, news and heartbeat) run right at startup and then at every interval. The first decision cycle happens at the next 4h candle close (00, 04, 08, 12, 16 and 20 UTC).
 
-Grafana listens only on `127.0.0.1:3000`. On a VPS, use a tunnel: `ssh -L 3000:127.0.0.1:3000 user@vps`.
+Grafana listens only on `127.0.0.1:3000`. On a VPS, use a tunnel: `ssh -L 3000:127.0.0.1:3000 user@vps`, or the Cloudflare tunnel ([oci-deployment.md](oci-deployment.md), §10).
 
 **Where the agent runs:** since 2026-11-30, on the OCI VM. The commands in this runbook run there, in `~/ai-trade-agent`. For access (an SSH tunnel to Grafana on 13000 and SigNoz on 18080), updates and rollback, see [oci-deployment.md](oci-deployment.md), §9. The Windows checkout keeps the lab, the tests and the dashboard generators. Its stack stays down: bringing it up with the same `.env` starts a second agent on the same Binance account.
 
