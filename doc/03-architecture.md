@@ -58,8 +58,8 @@ flowchart TB
   GF --> JG
   GF -->|3 alert rules| TGAPI
   OP <--> TGAPI
-  OP -->|127.0.0.1 or SSH tunnel| GF
-  OP -->|127.0.0.1 or SSH tunnel| SZ
+  OP -->|127.0.0.1, SSH or Cloudflare tunnel| GF
+  OP -->|127.0.0.1, SSH or Cloudflare tunnel| SZ
   HC -->|agent stopped| OP
 ```
 
@@ -644,7 +644,7 @@ Only one authorized `chat_id`. Every command is audited in `events`.
 - **Binance key:** Ed25519; only *Reading* + *Spot Trading*; **withdrawals disabled**; restricted IP list; different keys for testnet, demo and production. On the account: 2FA, anti-phishing code and a withdrawal address whitelist.
 - **Secrets:** out of the repository, in the `.env` and in `secrets/` (Ed25519 private key), both ignored by git. Sensitive settings are `SecretStr`, and the logs mask keys, signatures, passwords and tokens (`***`).
 - **Isolated LLM:** it receives no secrets or detailed balances beyond what is needed and has no execution tools. The output goes through the schema and the limits.
-- **Network:** every published port listens only on `127.0.0.1` (a test guarantees it). The only exceptions are opt-in and for development: `DEV_GRAFANA_UI_HOST` and `DEV_SIGNOZ_UI_HOST` open the Grafana and SigNoz UIs to the local network (runbook, §1). On a VPS, access is through an SSH tunnel or Tailscale, with key-only SSH, a firewall and automatic security updates.
+- **Network:** every published port listens only on `127.0.0.1` (a test guarantees it). The only exceptions are opt-in and for development: `DEV_GRAFANA_UI_HOST` and `DEV_SIGNOZ_UI_HOST` open the Grafana and SigNoz UIs to the local network (runbook, §1). On the VM, the UIs are reached through an SSH tunnel, or over HTTPS through the Cloudflare tunnel (`cloudflared`, off by default). The tunnel is an outbound connection, so it opens no port, and Cloudflare Access asks for a one-time PIN, sent to an allowed email, before either login page ([oci-deployment.md](oci-deployment.md), §10). SSH takes keys only, the security list and iptables let only TCP 22 in, and security updates install themselves.
 - **Docker API:** only the collectors (Alloy and `container-metrics`) reach it, through a read-only proxy on an internal network, because inspecting a container shows its environment variables. No service other than the proxy mounts `docker.sock`.
 - **Grafana:** reads the database with a read-only user (`grafana_ro`).
 - **Backups:** daily, to a private OCI Object Storage bucket (runbook, §4). They are encrypted with a Fernet key that is kept apart from the bucket. The VM signs in as an instance principal, which can create objects but cannot overwrite or delete them.
@@ -665,6 +665,7 @@ Only one authorized `chat_id`. Every command is audited in `events`.
 | `jaeger` | `jaegertracing/jaeger:2.20.0` | traces for 7 days (pinned: 2.21 removed the API Grafana uses) | — |
 | `jaeger-ui` | `alpine/socat:1.8.1.3` | development only (Windows): relays the Jaeger UI; off by default, `DEV_JAEGER_UI=1` turns it on | 16686 |
 | `container-metrics` | `otel/opentelemetry-collector-contrib:0.165.0` | CPU, memory, network and disk of each container, for SigNoz | — |
+| `cloudflared` | `cloudflare/cloudflared:2026.11.2` | the VM only: outbound tunnel to Cloudflare for the Grafana and SigNoz UIs over HTTPS; off by default, `CLOUDFLARE_TUNNEL=1` turns it on | — |
 | SigNoz (`signoz-*`, `ingester`) | Foundry manifests in `deploy/signoz/` | traces, logs and metrics in parallel | 8080, 14318 (OTLP) |
 
 - **Environments:** `testnet` (order validation), `demo` (*paper trading*, where the agent runs today) and `prod`. It is the same image; only `TA_BINANCE_ENV` and the keys change.
