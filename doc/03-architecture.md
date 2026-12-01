@@ -658,13 +658,13 @@ Only one authorized `chat_id`. Every command is audited in `events`.
 |---------|-------|------|-------------------------|
 | `agent` | built from the repository | the agent (`trade-agent run`); reads the `.env` and mounts `config/` read-only | — |
 | `postgres` | `postgres:18.7` | the agent's database; creates the `grafana_ro` user on the first initialization | 5432 |
-| `grafana` | `grafana/grafana:13.3.1` | dashboards, datasources and alerts provisioned as code | 3000 |
-| `loki` | `grafana/loki:3.7.10` | logs for 30 days | — |
+| `grafana` | `grafana/grafana:13.3.2` | dashboards, datasources and alerts provisioned as code | 3000 |
+| `loki` | `grafana/loki:3.7.11` | logs for 30 days | — |
 | `alloy` | `grafana/alloy:v1.22.0` | collects the container logs for Loki and SigNoz | 12345 |
 | `docker-proxy` | `tecnativa/docker-socket-proxy:v0.5.0` | read-only Docker API, for Alloy and `container-metrics` | — |
 | `jaeger` | `jaegertracing/jaeger:2.20.0` | traces for 7 days (pinned: 2.21 removed the API Grafana uses) | — |
 | `jaeger-ui` | `alpine/socat:1.8.1.3` | development only (Windows): relays the Jaeger UI; off by default, `DEV_JAEGER_UI=1` turns it on | 16686 |
-| `container-metrics` | `otel/opentelemetry-collector-contrib:0.165.0` | CPU, memory, network and disk of each container, for SigNoz | — |
+| `container-metrics` | `otel/opentelemetry-collector-contrib:0.166.0` | CPU, memory, network and disk of each container, for SigNoz | — |
 | `cloudflared` | `cloudflare/cloudflared:2026.11.2` | the VM only: outbound tunnel to Cloudflare for the Grafana and SigNoz UIs over HTTPS; off by default, `CLOUDFLARE_TUNNEL=1` turns it on | — |
 | SigNoz (`signoz-*`, `ingester`) | Foundry manifests in `deploy/signoz/` | traces, logs and metrics in parallel | 8080, 14318 (OTLP) |
 
