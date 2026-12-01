@@ -53,6 +53,8 @@ LLM = "service.name = 'trade-agent.llm'"
 PROBLEMS = "severity_text IN ('warn', 'warning', 'error', 'critical', 'fatal')"
 ERRORS = "severity_text IN ('error', 'critical', 'fatal')"
 CONTAINERS = "service.namespace = 'trade-agent'"
+# the compose service of each container, as docker_stats records the label (container-metrics)
+COMPOSE_SERVICE = "container.label.com.docker.compose.service"
 
 # The result of each scope since the start of the current UTC day (the agent's day: the day's
 # open, pnl.daily and the Risk Guard), whatever the dashboard's time range: per scope and per
@@ -1098,12 +1100,12 @@ def _llm() -> Json:
 
 
 def _containers() -> Json:
-    service = key("compose.service")
+    service = key(COMPOSE_SERVICE)
+    legend = "{{" + COMPOSE_SERVICE + "}}"
 
     def per_service(name: str, *, time_agg: str = "latest") -> Json:
         """One series per compose service; counters (``rate``) add up the interfaces."""
         space = "sum" if time_agg == "rate" else "avg"
-        legend = "{{compose.service}}"
         return metric(
             name, time_agg=time_agg, space=space, by=[service], legend=legend, where=CONTAINERS
         )
@@ -1218,7 +1220,7 @@ def _containers() -> Json:
                                     time_agg="rate",
                                     space="sum",
                                     by=[service],
-                                    legend="{{compose.service}}",
+                                    legend=legend,
                                     where=f"{CONTAINERS} AND operation IN ('read', 'write')",
                                 ),
                                 unit="binBps",

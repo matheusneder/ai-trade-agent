@@ -7,9 +7,10 @@ receivers:
     endpoint: tcp://docker-proxy:2375
     collection_interval: 30s
     timeout: 10s
-    container_labels_to_metric_labels:
-      com.docker.compose.project: compose.project
-      com.docker.compose.service: compose.service
+    # recorded as container.label.<key> resource attributes
+    container_labels_to_resource_attributes:
+      - strict: com.docker.compose.project
+      - strict: com.docker.compose.service
 
 processors:
   # only this project's containers (the VM also runs the local Kubernetes)
@@ -17,7 +18,7 @@ processors:
     error_mode: ignore
     metrics:
       metric:
-        - resource.attributes["compose.project"] != "trade-agent"
+        - resource.attributes["container.label.com.docker.compose.project"] != "trade-agent"
   resource:
     attributes:
       - key: service.namespace

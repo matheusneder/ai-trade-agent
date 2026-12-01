@@ -228,7 +228,7 @@
                     },
                     "groupBy": [
                       {
-                        "name": "compose.service"
+                        "name": "container.label.com.docker.compose.service"
                       }
                     ],
                     "order": [],
@@ -236,7 +236,7 @@
                       "expression": ""
                     },
                     "functions": [],
-                    "legend": "{{compose.service}}",
+                    "legend": "{{container.label.com.docker.compose.service}}",
                     "aggregations": [
                       {
                         "metricName": "container.cpu.utilization",
@@ -291,7 +291,7 @@
                     },
                     "groupBy": [
                       {
-                        "name": "compose.service"
+                        "name": "container.label.com.docker.compose.service"
                       }
                     ],
                     "order": [],
@@ -299,7 +299,7 @@
                       "expression": ""
                     },
                     "functions": [],
-                    "legend": "{{compose.service}}",
+                    "legend": "{{container.label.com.docker.compose.service}}",
                     "aggregations": [
                       {
                         "metricName": "container.memory.usage.total",
@@ -354,7 +354,7 @@
                     },
                     "groupBy": [
                       {
-                        "name": "compose.service"
+                        "name": "container.label.com.docker.compose.service"
                       }
                     ],
                     "order": [],
@@ -362,7 +362,7 @@
                       "expression": ""
                     },
                     "functions": [],
-                    "legend": "{{compose.service}}",
+                    "legend": "{{container.label.com.docker.compose.service}}",
                     "aggregations": [
                       {
                         "metricName": "container.network.io.usage.rx_bytes",
@@ -417,7 +417,7 @@
                     },
                     "groupBy": [
                       {
-                        "name": "compose.service"
+                        "name": "container.label.com.docker.compose.service"
                       }
                     ],
                     "order": [],
@@ -425,7 +425,7 @@
                       "expression": ""
                     },
                     "functions": [],
-                    "legend": "{{compose.service}}",
+                    "legend": "{{container.label.com.docker.compose.service}}",
                     "aggregations": [
                       {
                         "metricName": "container.network.io.usage.tx_bytes",
@@ -480,7 +480,7 @@
                     },
                     "groupBy": [
                       {
-                        "name": "compose.service"
+                        "name": "container.label.com.docker.compose.service"
                       }
                     ],
                     "order": [],
@@ -488,7 +488,7 @@
                       "expression": ""
                     },
                     "functions": [],
-                    "legend": "{{compose.service}}",
+                    "legend": "{{container.label.com.docker.compose.service}}",
                     "aggregations": [
                       {
                         "metricName": "container.blockio.io_service_bytes_recursive",
@@ -543,7 +543,7 @@
                     },
                     "groupBy": [
                       {
-                        "name": "compose.service"
+                        "name": "container.label.com.docker.compose.service"
                       }
                     ],
                     "order": [],
@@ -551,7 +551,7 @@
                       "expression": ""
                     },
                     "functions": [],
-                    "legend": "{{compose.service}}",
+                    "legend": "{{container.label.com.docker.compose.service}}",
                     "aggregations": [
                       {
                         "metricName": "container.memory.percent",
