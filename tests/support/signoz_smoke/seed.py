@@ -1294,8 +1294,8 @@ def _container_resource(service: str) -> tuple[tuple[str, str], ...]:
     name = service if service.startswith("signoz-") else f"trade-agent-{service}-1"
     container_id = "".join(f"{ord(c):02x}" for c in service)[:12].ljust(12, "0")
     return (
-        ("compose.project", NAMESPACE),
-        ("compose.service", service),
+        ("container.label.com.docker.compose.project", NAMESPACE),
+        ("container.label.com.docker.compose.service", service),
         ("container.name", name),
         ("container.id", container_id),
         ("container.hostname", container_id),
