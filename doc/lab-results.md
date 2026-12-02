@@ -1,6 +1,6 @@
 # Lab — *walk-forward* results
 
-> Result of the calibration of the profiles in use (`swing_trend` and `momentum_alpha`, 2026-10-01; revised on 2026-10-16, section 2; `alt_atr` created on 2026-10-17, section 2.3; stop-noise filter on 2026-10-22, section 2.4; re-run on 999 candles on 2026-10-22, sections 2.5 and 2.6; stop-noise filter re-checked on 999 candles on 2026-10-23, section 2.7; sections 2 to 2.6 re-run on the corrected lab on 2026-10-25, section 2.8; risk and `swing_trend` activation adopted on 2026-10-25, section 2.9; pair-local families and the lab's parity on 2026-10-28, section 2.10; the lab's stop at the agent's price on 2026-10-28, section 2.11; the review after the first Demo month on 2026-11-02, section 2.12). The full reports, window by window, are in `var/lab/` (not versioned).
+> Result of the calibration of the profiles in use (`swing_trend` and `momentum_alpha`, 2026-10-01; revised on 2026-10-16, section 2; `alt_atr` created on 2026-10-17, section 2.3; stop-noise filter on 2026-10-22, section 2.4; re-run on 999 candles on 2026-10-22, sections 2.5 and 2.6; stop-noise filter re-checked on 999 candles on 2026-10-23, section 2.7; sections 2 to 2.6 re-run on the corrected lab on 2026-10-25, section 2.8; risk and `swing_trend` activation adopted on 2026-10-25, section 2.9; pair-local families and the lab's parity on 2026-10-28, section 2.10; the lab's stop at the agent's price on 2026-10-28, section 2.11; the review after the first Demo month on 2026-11-02, section 2.12; the profitability study and the 20% activation on 2026-12-02, section 2.13). The full reports, window by window, are in `var/lab/` (not versioned).
 > Past results do not guarantee future results. The numbers serve to **decide whether the agent should trade** and **are not investment advice**.
 
 ## 1. Method
@@ -507,7 +507,7 @@ Freqtrade still fills at the stop price, without the slippage of the agent's sto
 uv run python -m lab.experiments --matrix review --jobs 6   # 32 runs, var/lab/runs/R*
 ```
 
-The matrix pins the values it reviewed (`lab.experiments.REVIEWED`: 1.5% of risk per trade, the break-even at the close), so a re-run reproduces this section after D-047 changed `config/profiles.yaml`.
+The matrix pins the values it reviewed (`lab.experiments.REVIEWED`: 1.5% of risk per trade, the break-even at the close, the 13% activation), so a re-run reproduces this section after D-047 and D-061 changed `config/profiles.yaml`.
 
 **What the Demo's loss was made of** (the production database, read only; the full accounting is in the P&L report of 2026-11-02):
 
@@ -618,6 +618,99 @@ Weighted by the D-046 shares (35 / 30 / 5, the pair-local 30% at zero), as a sha
 
 **Limitations.** Two months and one regime on the forward window (10–20 trades per run); the holdout is not out of sample; the static baskets with 20 hand-picked alts carry selection bias; the lab fills at the open and at the stop price with no delay or slippage; the global stop conditions, the tier ranking and the analyst are not simulated.
 
+### 2.13 What would make the profiles more profitable? (2026-12-02, D-061)
+
+**Question.** After two months on the Demo (127 operations, −76.47 USDT; −64.35 with the exits at the public prices; 1,000 USDT of BTC would have lost 286), what would make the agent more profitable: a wider stop (the operator's hypothesis: the price often comes back after the stop), other parameters, new profiles or lower costs? The operations, the decision cycles and the tape came from the production database, read only; the prices from `api.binance.com`; the long history from this lab, at the agent's stop (section 2.11).
+
+**Rules, fixed before the runs.**
+
+- **Control:** the replay has to reproduce what happened. On the public tape, 111 of the 127 exits are confirmed, and the model (stop, target, trailing, break-even, decision exits, holding) leaves as the real legs do in 126 of 127, at −64.20 USDT against their −64.35.
+- **A stop distance** is adopted if the paired difference to the real result has a 90% interval that excludes zero (bootstrap of whole days), its neighbours agree in sign, it survives without its best operation and it holds with the lot the agent would size.
+- **A parameter of a lab profile** is adopted if it wins the design (2023–2024) on both baskets, does not lose the holdout (2025–2026-08) on either, keeps every worst window under 13%, makes at least 5 p.p. more over the 15 windows (the cost of choosing is 5–9 p.p., section 2.12) and does not lose the forward window (2026-09-01 → 11-02). The weeks of 2026-11-03 → 12-01 were reserved for one look at the end and confirmed nothing: BTC spent 99% of them below its EMA 200 and no lab profile traded.
+
+```bash
+uv run python -m lab.experiments --matrix activation --jobs 6   # 32 runs, var/lab/runs/act*
+```
+
+The matrix is the activation below, on the profiles as D-061 leaves them. The other numbers come from the study's own scripts, which are not versioned: the replay of the operations and of the tape, the grids of the other parameters and the new profiles.
+
+**The stop: not adopted.** The 127 operations with the stop at multiples of the policy's distance, the target moving with it, and each position living on until its own profile would have closed it (difference to the real result in USDT, 90% interval):
+
+| Stop | Same lot as the real one | The lot the agent would size (same risk per trade) |
+|---|--:|--:|
+| 0.75× | +15.9 [−1.4; 32.4] | +1.9 [−9.1; 13.0] |
+| 1× (the policy's; the real one sat closer, see the legs below) | +7.8 [−7.9; 35.1] | +7.8 [−7.9; 35.1] |
+| 1.25× | −4.1 [−28.3; 24.7] | +8.8 [−6.0; 32.2] |
+| 1.5× | −13.5 [−61.2; 37.6] | +11.2 [−20.0; 48.3] |
+| 2× | −74.8 [−158.8; 5.2] | −8.4 [−47.0; 29.9] |
+| 3× | −181.3 [−350.8; −18.3] | −17.1 [−69.2; 31.3] |
+
+- On the 4h profiles the stops were right: 30 of the 31 stopped operations were still below their entry 24 h later (a median of −8.3%) and only 4 would have reached the target. The prices that came back are the high-risk flow test's (D-056, off), whose four days caught a recovery.
+- On the 15 windows a wider stop with a farther target and the same lot does make more in `swing_trend`, and the gain is the target's. In USDT a year on 150 USDT of capital, tier / `--alts`: 13.7 / 11.8 today, 13.2 / 9.7 with the stop alone at 1.5×, 20.7 / 20.8 with the activation alone at 20%, 20.5 / 17.6 with both.
+
+**The take-profit activation: 20% in `swing_trend` and `momentum_alpha`, on the Demo.** One change over the repository's profile at the D-061 shares (350 and 300 USDT), 15 windows, tier / `--alts`. The returns are the lab's, after 0.1% of fee per side; the USDT a year charge 0.1% more per side, about what the real entries and stops cost over the lab's fills, and their difference to the 13% has a 90% interval (20-day blocks):
+
+| Profile, activation | Design | Holdout | 15 windows | Worst window DD | Trades | USDT a year at the D-061 share | Difference to 13% [90%] |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| `swing_trend`, 13% (until D-061) | +26.77% / +27.41% | +14.02% / +9.69% | +44.55% / +39.76% | 5.82% / 5.80% | 182 / 219 | 32.2 / 27.6 | — |
+| `swing_trend`, 16% | +28.54% / +32.87% | +14.12% / +11.00% | +46.69% / +47.49% | 5.82% / 6.39% | 170 / 209 | 34.6 / 34.3 | +2.3 [−6.1; +11.1] / +6.7 [−3.2; +17.0] |
+| **`swing_trend`, 20%** | +38.71% / +44.42% | +19.59% / +16.26% | +65.88% / +67.90% | 5.82% / 6.39% | 160 / 192 | 48.3 / 48.6 | +16.1 [+3.0; +30.6] / +20.9 [+5.2; +38.0] |
+| `swing_trend`, 25% | +30.76% / +47.53% | +21.99% / +15.02% | +59.51% / +69.70% | 5.80% / 6.39% | 159 / 188 | 44.2 / 50.2 | +11.9 [−1.4; +26.4] / +22.6 [+6.6; +39.7] |
+| `swing_trend`, 30% | +37.32% / +56.35% | +25.28% / +23.71% | +72.03% / +93.42% | 5.80% / 6.39% | 149 / 180 | 52.7 / 65.6 | +20.5 [+4.4; +38.6] / +38.0 [+15.8; +61.9] |
+| `momentum_alpha`, 13% (until D-061) | +17.28% / +23.07% | +8.89% / +5.35% | +27.71% / +29.66% | 3.72% / 5.15% | 184 / 226 | 17.2 / 17.8 | — |
+| `momentum_alpha`, 16% | +16.81% / +22.81% | +8.13% / +4.79% | +26.31% / +28.70% | 3.72% / 5.15% | 177 / 220 | 16.4 / 17.3 | −0.8 [−6.1; +4.3] / −0.6 [−6.2; +5.0] |
+| **`momentum_alpha`, 20%** | +21.53% / +33.45% | +11.92% / +6.63% | +36.02% / +42.30% | 3.72% / 5.14% | 165 / 207 | 22.9 / 26.4 | +5.8 [−2.2; +13.9] / +8.6 [+0.0; +17.5] |
+| `momentum_alpha`, 25% | +22.12% / +40.80% | +9.45% / +2.55% | +33.65% / +44.38% | 3.72% / 4.87% | 160 / 203 | 21.6 / 27.9 | +4.4 [−5.4; +14.7] / +10.0 [−1.4; +22.0] |
+| `momentum_alpha`, 30% | +28.91% / +40.29% | +7.38% / +0.21% | +38.42% / +40.59% | 3.72% / 4.87% | 160 / 198 | 24.6 / 26.0 | +7.4 [−3.0; +18.3] / +8.1 [−3.8; +20.8] |
+
+| Profile, activation | Forward 2026-09 → 11-02 (tier / `--alts`) | Trades | Bear market 2021-10 → 2022-12 (tier) | Trades |
+|---|--:|--:|--:|--:|
+| `swing_trend`, 13% | +0.17% / −1.78% | 15 / 19 | −4.18% | 30 |
+| `swing_trend`, 20% | −0.63% / −2.57% | 13 / 17 | −5.70% | 29 |
+| `momentum_alpha`, 13% | −3.50% / −3.02% | 14 / 20 | +1.50% | 37 |
+| `momentum_alpha`, 20% | −2.29% / −1.38% | 13 / 18 | −0.51% | 33 |
+
+- **It is the only parameter that wins both periods on both baskets in both profiles**: +21.3 / +28.1 p.p. over the 15 windows in `swing_trend`, +8.3 / +12.6 in `momentum_alpha`, with the worst window at most 0.6 p.p. deeper. Marked to market over the 44 months, the largest fall of the profile's capital goes from 12.0 / 11.6% to 14.0 / 14.5% in `swing_trend` and from 6.3 / 6.2% to 7.4 / 7.9% in `momentum_alpha`.
+- **`swing_trend` fails the forward window**, by 0.8 p.p. in 13 to 17 trades, so it is not adopted by the rule: it goes to the Demo. Its gain does not depend on a few trades (without the five best, 20% still beats 13%) and grows from 16% to 30%. A gain like it comes by luck 1–2% of the times on each basket, but 12 variants were tried on the profile, which puts the risk of a false finding at 15–20%.
+- **`momentum_alpha` passes every condition and is fragile**: 16% makes no more than 13%, and 25% and 30% lose the holdout on `--alts`.
+- **Where it costs:** a market without trends gives part of the gain back. In the bear market of 2021–2022 both make 1.5 to 2 p.p. less, and on the 45 4h operations of the Demo, sent at 9.5% to 13%, an activation of 13% would have made 18.6 USDT more than they did [5.4; 34.5] and one of 20% 10.2 more [−33.5; 57.5].
+- **Stop criterion:** 25 to 30 trades a year pass +13% in the two profiles. Once 15 have, both go back to 13% if the tape's replay at 20% made less than the one at 13% (runbook, §4).
+
+**The analyst: off.** A reading costs US$ 0.46 (123 in October, US$ 56.60). On the 2023–2026 average the three 4h profiles would ask for one at 37–38% of the 4h closes, 821 to 841 a year: **US$ 378 to 387**, when at the D-060 shares they make 19 to 21 USDT a year, and at the D-061 shares the whole lab portfolio makes 73 to 77. What it avoided in October, a falling month and so its best case: 17.4 USDT of stops with its 3 vetoes and about 18 with lots 21% smaller. Called only when an entry is ready to go out, it would still cost US$ 40 to 48 a year. Its research also delayed the entries a median of 3.4 minutes, for about 3.6 USDT of worse prices over the 45 operations.
+
+**The profiles that could not trade: off.** `lead_consensus_1h` and `lead_consensus_llm_4h` need two lead traders buying the same asset. From 2026-11-19 to 12-02 the first followed 0 to 2 of them and no asset had more than one net buyer in its 368 cycles; the second followed 4 to 6 and no two of them bought the same asset in its 63. Asking for one buyer instead is no way out: the 22 and 29 single purchases of those traders lost 0.9% [−1.7; −0.2] and 1.1% [−1.7; −0.4] over the next 4 hours, after costs.
+
+**The legs of the OPOCO: counted from the ask.** The agent counted the stop and the target from the limit price, which adds the slippage tolerance (18 to 50 bps) to the best ask, where the purchases fill (the median operation used none of the tolerance). So the real stop sat closer to the purchase than the policy, and than this lab's: by a median of 12% of the distance in `copy_trade_15m` (30% in one operation), 27% in the high-risk test and 3–4% in the 4h profiles. In operation 75 (TRX) the computed stop was above the purchase: Binance refused the protection and the position stayed 8 h 45 min without one (PR #66 fixed the reaction, not the cause). The fix has no measurable effect on the result (+0.7 USDT in 13 days of `copy_trade_15m` [−0.5; 2.2]); it makes the agent run the stop, the target and the reward to risk that the profile says and the lab tests.
+
+**`copy_trade_15m`: half the share and an end.** Replayed on the tape with the recorded signals, the portfolio opens the same 16 operations as the Demo (+3.24 USDT against +2.47). The current configuration over the whole tape (2026-11-20 → 12-02) makes 19 trades and +4.95 USDT, +0.37% net per trade [0.01; 0.84], with a deviation of 1.6% per trade. The result is the traders' sells: without the decision exits it makes −2.11. Stops of 1.5 to 6 ATR, targets of 1.5R and 3R and holdings of 6 to 48 hours stay within −1.7 and +1.2 USDT of it. About 115 trades are needed to tell that mean from zero, and they teach the same at half the size, so it keeps 20% of the capital until 60 trades (off if the mean is below zero) and 115 (off if it is below +0.25%), counted from the deploy (runbook, §2.8). A profile with today's mean would be turned off by mistake at the first check 4% of the times.
+
+**The account**, 1,000 USDT with `swing_trend`, `momentum_alpha`, `alt_atr` and `pair_pullback_1h` summed day by day (USDT a year with the 0.1% more per side and 90% interval; largest fall marked to market; tier / `--alts`; the first two rows are scaled from runs at the D-060 shares; `copy_trade_15m` has no history to simulate and is not in it):
+
+| Shares of the four | Activation | USDT a year | Largest fall |
+|---|--:|--:|--:|
+| 15 / 10 / 5 / 10 (D-060) | 13% | 21 [1; 42] / 20 [0; 41] | 2.6% / 2.8% |
+| 25 / 20 / 5 / 10 (the idle profiles' shares back) | 13% | 36 [3; 70] / 34 [1; 68] | 4.1% / 4.6% |
+| 35 / 30 / 5 / 10 (and half of `copy_trade_15m`'s) | 13% | 51 [6; 99] / 48 [3; 96] | 5.7% / 6.3% |
+| **35 / 30 / 5 / 10 (D-061)** | **20%** | **73 [17; 132] / 77 [19; 140]** | 6.3% / 7.3% |
+
+**Tried and left as it is.**
+
+- `swing_trend` and `momentum_alpha`: half and double the maximum holding, no exit by score and 4 slots of half the size gain nothing on both baskets, and the 4 slots take the largest fall from 12% to 18% and from 6% to 11%.
+- `alt_atr` with a 20% activation makes +2.8 to +3.6 USDT a year and loses 2.0 to 3.6 p.p. on the forward window; `pair_pullback_1h` makes 21 to 25 trades in 44 months, too few for any of its variants.
+- Three new profiles, each written from a market reason before its first run and charged 0.2% per side. None passed:
+  - BTC and ETH while they trend: +81% from 2021-10 to 2026-08 against BTC's +78%, with a largest fall of 53% against 77%. The interval of its daily mean includes zero, and its return to risk is about the one `swing_trend` already has.
+  - The strongest liquid pairs of the last 28 days, every week, with the pairs delisted since in the universe: it loses almost all its capital.
+  - The purchase of a panic on 1h candles: it loses the design and the holdout.
+
+**Reading.**
+
+- What weighs most is not a parameter: it is the analyst's cost and the capital that stood idle (9 of the 1,000 USDT were in a position on the November average). The 4h profiles still wait for BTC above its EMA 200, so a November like this one would stay quiet with this decision too.
+- The lab remains an upper bound (section 2.12): the differences between variants say more than the totals.
+
+**Adopted (D-061, the operator's choice of all five):** the analyst off in the three 4h profiles; the two idle profiles off; the legs counted from the ask; the 20% activation with its stop criterion; `copy_trade_15m` at 20% with its end. The enabled shares are 35% `swing_trend`, 30% `momentum_alpha`, 5% `alt_atr`, 10% `pair_pullback_1h` and 20% `copy_trade_15m`.
+
+**Limitations.** Two months of one falling market in the operations, and 13 days in the tape. The holdout has been used by every decision since D-034. The static baskets carry survivorship and selection bias, and the global stop conditions, the tier ranking and the analyst are not simulated. The current parameters of `swing_trend` and `momentum_alpha` have no real operation yet.
+
 ## 3. Out-of-sample results (2026-10-01)
 
 > **Superseded by section 2:** these numbers come from 4h backtests without intra-candle exits and are inflated by the tight trailings that *hyperopt* chose.
@@ -653,8 +746,8 @@ Weighted by the D-046 shares (35 / 30 / 5, the pair-local 30% at zero), as a sha
 | `exit_score` | −0.46 | −0.46 |
 | `atr_mult` (stop) | 3.1 | 3.0 |
 | `max_pct` (stop) | 4.5 | **6.5** (D-034; was 5.0) |
-| `activation_pct` (TP) | **13.0** (D-041; was 9.7) | **13.0** (D-034; was 9.5) |
-| `risk_per_trade_pct` | **1.5** (D-041; was 1.2) | **1.5** (D-045; D-041 had 2.0) |
+| `activation_pct` (TP) | **20.0** (D-061, on trial; D-041 had 13.0, 9.7 before) | **20.0** (D-061, on trial; D-034 had 13.0, 9.5 before) |
+| `risk_per_trade_pct` | **0.75** (D-047; D-041 had 1.5, 1.2 before) | **0.75** (D-047; D-045 had 1.5, D-041 2.0) |
 | `trailing_delta_bps` (TP) | 100 | 130 |
 | `min_stop_atr` (signals) | **1.5** (D-039) | **2.0** (D-039) |
 
@@ -664,6 +757,7 @@ The median uses trainings later than the first windows, so this set was **not** 
 
 - **Entry stop before section 2.7:** until 2026-10-24 the lab placed the stop at the cap during the entry's first 4h candle, then at that candle's own stop, instead of the signal candle's stop the agent uses. Sections 2 to 2.6 ran that way (section 2.7); section 2.8 re-runs their decisions, except the five D-039 hypotheses whose code was never versioned.
 - **Stop before section 2.11:** until 2026-10-28 the lab's fixed stop and *break-even* sat `(1 + fee) ÷ (1 − fee)` above the agent's prices, about 0.2%. Sections 2 to 2.10 ran that way; section 2.11 re-runs sections 2.9 and 2.10.
+- **The agent's stop before D-061:** until 2026-12-02 the agent counted its legs from the entry's limit price, 18 to 20 bps above the ask in the 4h profiles, so its real stop sat about 0.2 p.p. closer to the purchase than the lab's (section 2.13).
 - **Survivorship bias:** the pair list is static, made of assets that exist since 2021. The real universe changes every cycle (D-027), and most of the recent setups showed up in assets outside that list. `--alts` (section 2.4) emulates the minimum 24h volume of the universe, not its *tier* ranking, and its 18 alts were picked among the ones the agent traded or saw in 2026-10.
 - **Indicator history:** the agent computes the features on the last 251 candles (`warmup + 50`), so its EMA 200 is still close to the TA-Lib seed (an SMA); the lab uses the whole history. In 2025–2026, on the `swing_trend` pairs, about 9% of the entry signals differ each way (section 2.4).
 - **Idealized execution:** fills at the stop price and at the candle open, with no *slippage* beyond the fee. With `--detail 5m` the order of events within the 4h candle follows 5m candles; within each 5m candle it is still approximated.

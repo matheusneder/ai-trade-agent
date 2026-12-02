@@ -181,7 +181,9 @@ The errors carry the `Retry-After` reported by Binance, and an infrastructure fa
 
 ### 2.5 LLM analyst unavailable or out of budget
 
-Each profile follows its `llm.on_failure` (`ta_only`, `ta_only_reduced` or `pause_entries`). See the *Decisões e pesquisa* dashboard ("Ciclos do analista por status", "Custo diário do LLM"). The daily cap lives in `config/research.yaml` (`budget.daily_usd`). It is checked once per research cycle (D-033): a cycle that started runs to the end, so the day may close slightly above the cap (by at most one cycle, about US$ 0.50). The profiles of the same timeframe share one research per close (D-032), so its `trigger` names both (`ciclo:swing_trend+momentum_alpha`).
+The analyst is off in every enabled profile since D-061, so this applies only once a profile has `llm.enabled: true` again (its other `llm` values are still in `config/profiles.yaml`; restart the agent after the edit). With it off, `/status` and `/report` keep showing the last reading, with its date, and the cycles' research status is `analista desabilitado`.
+
+Each profile with the analyst on follows its `llm.on_failure` (`ta_only`, `ta_only_reduced` or `pause_entries`). See the *Decisões e pesquisa* dashboard ("Ciclos do analista por status", "Custo diário do LLM"). The daily cap lives in `config/research.yaml` (`budget.daily_usd`). It is checked once per research cycle (D-033): a cycle that started runs to the end, so the day may close slightly above the cap (by at most one cycle, about US$ 0.50). The profiles of the same timeframe share one research per close (D-032), so its `trigger` names both (`ciclo:swing_trend+momentum_alpha`).
 
 ### 2.6 Out-of-sync clock (`-1021 Timestamp outside recvWindow`)
 
@@ -194,17 +196,17 @@ A large, persistent *offset* in the "Offset de relógio (ms)" panel (the `trade_
 
 ### 2.7 No orders for days
 
-Look first at the market regime: *Visão geral* → "Filtro de regime (BTC vs EMA200)", or *Decisões e pesquisa* → "BTC vs EMA200 (%)" and "Viradas de regime" (SigNoz: *Operação* → *Regime e setups*). While BTC closes its candle below its EMA 200, the regime filter (D-016) leaves the profiles that use it without a setup and their cycles end with `sem candidatos (leitura anterior)`: that is the strategy, not a fault. Today that is every enabled profile: "Setups e filtros por perfil" and "Ciclos de decisão" show each profile's `familia` and `usa_filtro` (SigNoz: `family` and `regime_filter` in "Últimos ciclos de decisão"). The pair-local families (D-044) decide on the pair's own candles and ignore the filter; since D-046 their three profiles run on the Demo, so with BTC below its EMA 200 they are the only ones that can still open. The agent says on Telegram when the regime flips, naming the profiles of the timeframe that use the filter and the ones that do not (D-043, D-044). With the regime up, "Setups e filtros por perfil" shows where the setups went: removed by the stop-noise filter (`ruido_d039`, D-039) or found and refused (the `recusas` of "Ciclos de decisão": score, slots, asset already held, R:R). Only after that look for a fault: risk states (§2.3), failed tasks in *Saúde técnica* and an empty universe (`decision.empty_universe` in the logs). The `lead_consensus` profile (D-052) has its own reasons: §2.8.
+Look first at the market regime: *Visão geral* → "Filtro de regime (BTC vs EMA200)", or *Decisões e pesquisa* → "BTC vs EMA200 (%)" and "Viradas de regime" (SigNoz: *Operação* → *Regime e setups*). While BTC closes its candle below its EMA 200, the regime filter (D-016) leaves the profiles that use it without a setup: that is the strategy, not a fault. Today they are `swing_trend`, `momentum_alpha` and `alt_atr`: "Setups e filtros por perfil" and "Ciclos de decisão" show each profile's `familia` and `usa_filtro` (SigNoz: `family` and `regime_filter` in "Últimos ciclos de decisão"). The pair-local families (D-044) decide on the pair's own candles and ignore the filter, so with BTC below its EMA 200 only `pair_pullback_1h` and `copy_trade_15m` can still open. The agent says on Telegram when the regime flips, naming the profiles of the timeframe that use the filter and the ones that do not (D-043, D-044). With the regime up, "Setups e filtros por perfil" shows where the setups went: removed by the stop-noise filter (`ruido_d039`, D-039) or found and refused (the `recusas` of "Ciclos de decisão": score, slots, asset already held, R:R). Only after that look for a fault: risk states (§2.3), failed tasks in *Saúde técnica* and an empty universe (`decision.empty_universe` in the logs). The `lead_consensus` family (D-052), today `copy_trade_15m`, has its own reasons: §2.8.
 
 ### 2.8 The `lead_consensus` profile opens nothing, or its source is down
 
 The profile buys only what at least `min_backers` of its followed lead traders bought **and** its own candles confirm (doc 03, §6.4), so days without an entry are usually the strategy, as in §2.7. The *Copy trading* dashboard (Grafana and SigNoz) shows all of it; the queries below are the same data. Look in this order:
 
-1. **What the last cycle read** (one an hour in `lead_consensus_1h`, D-055; one every 4 h in `lead_consensus_llm_4h`, D-059; every 15 minutes in the flow test `copy_trade_15m`, D-054, and in `temp_cp_trade_high_risk_validation`, D-056, when it is on): the `leads` field of the profile's `decision.cycle` event.
+1. **What the last cycle read** (every 15 minutes in the flow test `copy_trade_15m`, D-054, the only one on since D-061; when they are on, one an hour in `lead_consensus_1h`, D-055, one every 4 h in `lead_consensus_llm_4h`, D-059, and every 15 minutes in `temp_cp_trade_high_risk_validation`, D-056): the `leads` field of the profile's `decision.cycle` event.
 
    ```sql
    SELECT created_at, payload->'leads' FROM events
-   WHERE kind = 'decision.cycle' AND payload->>'profile' = 'lead_consensus_1h'
+   WHERE kind = 'decision.cycle' AND payload->>'profile' = 'copy_trade_15m'
    ORDER BY id DESC LIMIT 5;
    ```
 
@@ -226,7 +228,18 @@ The profile buys only what at least `min_backers` of its followed lead traders b
 
 While the source is down the profile opens nothing, and nothing else is affected: the other profiles do not read it, and the profile's open positions keep their native protection, their own technical exit and `max_holding`. To turn the profile off, set `enabled: false` in `config/profiles.yaml` and restart the agent; its positions stay protected on Binance and are reconciled as usual, and its share of the capital stays unused until another enabled profile gets it.
 
-`copy_trade_15m` (D-054; `temp_cp_trade_validation` until D-060) and `temp_cp_trade_high_risk_validation` (D-056) only make the flow run: they follow the traders that trade most often, whatever their results, and buy on one of them. The second has no trend check, no extension check, a 10% stop cap and no pause of its own, so it buys in a local downtrend too: its results say nothing about the strategy. Its closed positions are left out of the global streak (`risk.global_streak: false`), so its losing trades do not pause every profile (`max_consecutive_losses`, §2.3); the other global stops still apply to it. The second is off since D-060, which gave its 0.10 to the first, with 0.10 from each of `swing_trend` and `momentum_alpha`. Once the first one's entries, protection and exits have been seen working, turn it off (`enabled: false`), give its `capital_share` (0.40) back, 0.20 to `lead_consensus_1h`, which then has 0.30 beside the 0.10 of `lead_consensus_llm_4h` (D-059), and 0.10 to each of `swing_trend` and `momentum_alpha`, and restart the agent.
+`copy_trade_15m` (D-054; `temp_cp_trade_validation` until D-060) and `temp_cp_trade_high_risk_validation` (D-056) were made to run the flow: they follow the traders that trade most often, whatever their results, and buy on one of them. The second has no trend check, no extension check, a 10% stop cap and no pause of its own, so it buys in a local downtrend too: its results say nothing about the strategy. Its closed positions are left out of the global streak (`risk.global_streak: false`), so its losing trades do not pause every profile (`max_consecutive_losses`, §2.3); the other global stops still apply to it. It is off since D-060.
+
+The flow works, and since D-061 `copy_trade_15m` is an experiment with an end. Count its trades from that deploy, because the earlier ones are what suggested the gain:
+
+```sql
+SELECT count(realized_pnl) AS trades, round(avg(realized_pnl / entry_quote) * 100, 2) AS mean_net_pct,
+       round(sum(realized_pnl), 2) AS pnl
+FROM positions
+WHERE profile = 'tcpv15m' AND state = 'closed' AND opened_at >= '<deploy of D-061>';
+```
+
+Turn it off (`enabled: false`, give its 0.20 to other profiles and restart the agent) if `mean_net_pct` is below 0 after 60 trades, or below 0.25 after 115. `realized_pnl` is after every fee, the ones paid in BNB included. At the pace of late November (19 trades in 13 days) that is about six and eleven weeks.
 
 ## 3. Telegram commands
 
@@ -279,6 +292,15 @@ Scope: `global` (default) or the profile name. Only the configured `TA_TELEGRAM_
   ```
 
   The export is read-only, needs only `TA_DATABASE_URL` and prints a summary (decisions per profile, quotes, distinct symbols, first and last instant, `dropped_candidates`). `--profiles name ...` narrows it, and is needed when a profile recorded in the interval no longer exists in `config/profiles.yaml`: `lab.paper` stops at its decisions otherwise. The replay is not a profitability approval, and research and infrastructure costs come off separately (`scripts.economic_report`).
+  - **The 20% activation against the 13% (D-061):** `swing_trend` and `momentum_alpha` go back to 13% if, once 15 trades have passed +13%, the replay at 20% made less than the one at 13%. Copy `config/profiles.yaml` to `var/profiles-13.yaml`, put both `activation_pct: 20.0` back at `13.0` in the copy and replay the same tape with each file:
+
+    ```
+    uv run python -m scripts.tape_export --since <deploy of D-061> --until <now> --profiles swing_trend momentum_alpha --output var/tape-activation.jsonl
+    uv run python -m lab.paper var/tape-activation.jsonl --slippage-bps 5 > var/activation-20.json
+    uv run python -m lab.paper var/tape-activation.jsonl --slippage-bps 5 --profiles var/profiles-13.yaml > var/activation-13.json
+    ```
+
+    The `take_profit` trades of `results.pure_ta.trades` in the second file are the ones that passed +13%, and the two `results.pure_ta.pnl` are what to compare. On the 2023–2026 average, 25 to 30 trades a year pass +13%, so 15 take about half a year, longer than the 120 days of quotes the tape keeps. Export before the quotes expire, with no position open in the two profiles, and add up the differences of the exports.
   - **Settings:** `TA_TAPE_ENABLED=false` registers nothing (no table written, no request added). `TA_TAPE_QUOTE_RETENTION_DAYS` (120) prunes the quotes once per UTC day; decisions are not pruned. `TA_TAPE_WATCH_WINDOW_DAYS` overrides how long a symbol stays watched after its last setup (default: the longest enabled `max_holding` plus one day). Recreate the agent after changing them (`restart` does not read the `.env` again).
   - **Expected growth:** quotes are 1,440 rows per day per watched symbol, so 30 symbols give 43,200 rows per day, 5.2 million at 120 days. Measured with synthetic rows at the Demo's rate of 90 cycles a day with 46 candidates each: quotes 4.4 MB per day on disk and 0.46 MB in the dump, which stop growing at the retention (531 MB and 55 MB); decisions 0.73 MB per day on disk and 0.39 MB in the dump, which do not stop (88 MB and 46 MB at 120 days, about 270 MB and 140 MB per year). The database had 20 MB before the tape. `scripts.backup`, which the daily backup uses (below), keeps the whole dump in memory and peaks at about six times its size (640 MB for 100 MB; the dump had 25 MB on 2026-11-30). Lower the retention if that does not fit the host.
   - **Checking it:** the size of the tables and the symbols watched in the last hour:
