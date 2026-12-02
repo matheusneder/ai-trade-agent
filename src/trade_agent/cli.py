@@ -146,13 +146,15 @@ async def run(args: argparse.Namespace, api: BinanceSpotApi, out: TextIO) -> int
         rules = (await api.exchange_info([args.symbol]))[args.symbol]
         ticker = await api.book_ticker(args.symbol)
         if args.maker_price is not None:
-            price, mode = args.maker_price, EntryMode.LIMIT_MAKER_GTC
+            expected = price = args.maker_price
+            mode = EntryMode.LIMIT_MAKER_GTC
         else:
-            price = ticker.ask_price * (1 + Decimal(args.slippage_bps) / BIPS)
+            expected = ticker.ask_price
+            price = expected * (1 + Decimal(args.slippage_bps) / BIPS)
             mode = EntryMode.LIMIT_FOK
-        entry = EntryOrder(args.symbol, quantity=args.quote / price, limit_price=price, mode=mode)
+        entry = EntryOrder(args.symbol, args.quote / price, price, mode, expected)
         ids = order_ids(MANUAL_PROFILE, new_decision_id())
-        params = build_opoco(entry, _policy(args).resolve(price), ids, rules)
+        params = build_opoco(entry, _policy(args).resolve(entry.reference_price), ids, rules)
         result = await gateway.submit_order_list("opoco", params)
         _emit(out, result.model_dump(by_alias=True))
     elif args.command == "protect":

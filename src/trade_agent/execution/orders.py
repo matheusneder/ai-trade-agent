@@ -84,6 +84,15 @@ class EntryOrder:
     quantity: Decimal
     limit_price: Decimal
     mode: EntryMode = EntryMode.LIMIT_FOK
+    expected_price: Decimal | None = None
+    """Where the purchase should fill: the best ask of a FOK entry, whose limit adds the slippage
+    tolerance. ``None``: the limit price."""
+
+    @property
+    def reference_price(self) -> Decimal:
+        """What the protection is counted from (D-061). Counted from the limit, the stop sat the
+        whole tolerance closer to the purchase than the policy says: 12% of a 15m stop."""
+        return self.limit_price if self.expected_price is None else self.expected_price
 
 
 type Params = dict[str, ParamValue]

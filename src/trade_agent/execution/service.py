@@ -150,7 +150,7 @@ class PositionService:
         rules = await self.rules.get(entry.symbol)
         decision = decision_id or new_decision_id()
         ids = order_ids(profile, decision)
-        params = build_opoco(entry, policy.resolve(entry.limit_price), ids, rules)
+        params = build_opoco(entry, policy.resolve(entry.reference_price), ids, rules)
         position, _ = await self.store.create_position(
             profile=profile,
             decision_id=decision,

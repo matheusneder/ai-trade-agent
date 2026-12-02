@@ -111,6 +111,26 @@ async def test_open_fok_becomes_protected_with_entry_fills(
     assert tp is not None and tp.stop_price == D("64993")  # 63100 × 1,03
 
 
+async def test_the_protection_is_counted_from_the_ask_not_from_the_limit(
+    service: PositionService, fake: FakeBinance
+) -> None:
+    """D-061: a FOK entry buys at the best ask, and its limit only adds the slippage tolerance.
+    Counted from the limit, the stop sat that much closer to the purchase than the policy says,
+    and the target that much farther."""
+    entry = EntryOrder(
+        "BTCUSDT", quantity=D("0.01"), limit_price=D("63126"), expected_price=D("63000")
+    )
+    position = await service.open_position(
+        profile="mod", entry=entry, policy=POLICY, decision_id=DECISION
+    )
+    assert position.entry_price == D("63000")  # the fake's ask, 0.2% under the limit
+    tp = fake.order_by_client_id(IDS0.take_profit_id)
+    stop = fake.order_by_client_id(IDS0.stop_id)
+    assert tp is not None and stop is not None and POLICY.stop_pct is not None
+    assert tp.stop_price == D("63000") * (1 + POLICY.take_profit_pct / 100)
+    assert stop.stop_price == D("63000") * (1 - POLICY.stop_pct / 100)
+
+
 async def test_open_invalid_order_touches_nothing(service: PositionService, store: Store) -> None:
     entry = EntryOrder("BTCUSDT", quantity=D("0.00001"), limit_price=D("63100"))
     with pytest.raises(OrderValidationError):
