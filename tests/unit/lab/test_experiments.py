@@ -72,8 +72,10 @@ def test_the_review_matrix_runs_the_forward_window_and_the_break_even_variants(
         directory.mkdir()
         config = load_strategy_config(ex.profiles_file(CONFIG, experiment, directory))
         (profile,) = config.profiles.values()
+        if experiment.profile != "alt_atr" and experiment.group != "Rdemo":
+            assert profile.protection.take_profit.activation_pct == 13  # before D-061
         if experiment.group in ("Rfinal", "Rfinal_fwd"):
-            assert experiment.overrides == {}  # the repository profiles as they are
+            assert experiment.overrides == ex.FINAL[experiment.profile]
             continue
         assert profile.protection.break_even_intrabar == (experiment.group in ("Rbe", "Rfwd_be"))
         if experiment.group == "Rnobe":
@@ -98,6 +100,29 @@ def test_the_review_matrix_runs_the_forward_window_and_the_break_even_variants(
     assert momentum["allocation"]["risk_per_trade_pct"] == 1.5
     assert momentum["protection"]["stop"]["max_pct"] == 5.0
     assert ex.tier_pairs(CONFIG["profiles"]["alt_atr"])[0] == "SOL/USDT"
+
+
+def test_the_activation_matrix_changes_only_the_activation(tmp_path: Path) -> None:
+    experiments = ex.activation_matrix(CONFIG["profiles"])
+    labels = [e.label for e in experiments]
+    assert len(labels) == len(set(labels)) == 32
+    assert {g: sum(e.group == g for e in experiments) for g in ("act", "act_fwd", "act_bear")} == {
+        "act": 20, "act_fwd": 8, "act_bear": 4,
+    }  # fmt: skip
+    repository = load_strategy_config(ex.PROFILES).profiles
+    for experiment in experiments:
+        directory = tmp_path / experiment.label
+        directory.mkdir()
+        config = load_strategy_config(ex.profiles_file(CONFIG, experiment, directory))
+        (profile,) = config.profiles.values()
+        activation = profile.protection.take_profit.activation_pct
+        assert experiment.name.startswith(f"act{activation:.0f}-")
+        take_profit = profile.protection.take_profit.model_copy(update={"activation_pct": 20})
+        protection = profile.protection.model_copy(update={"take_profit": take_profit})
+        same = profile.model_copy(update={"protection": protection})
+        assert same == repository[experiment.profile]  # 20% is the repository's, the rest too
+    bear = next(e for e in experiments if e.label == "act20-swing_trend-bear")
+    assert bear.args == ex.BEAR and not bear.alts
 
 
 def test_main_selects_the_review_matrix(

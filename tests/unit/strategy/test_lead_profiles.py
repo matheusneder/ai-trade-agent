@@ -39,7 +39,8 @@ LEAD: dict[str, Any] = {"family": "lead_consensus", "signals": {}, "leads": {}}
 
 def test_the_repository_profile_follows_spot_lead_traders_on_a_tenth_of_the_account() -> None:
     profile = REPOSITORY.profiles["lead_consensus_1h"]
-    assert profile.enabled and profile.family is Family.LEAD_CONSENSUS
+    # off since D-061: it needs two traders on the same asset and followed at most two
+    assert not profile.enabled and profile.family is Family.LEAD_CONSENSUS
     # D-059: half of its 0.20 went to lead_consensus_llm_4h
     assert (profile.code, profile.timeframe, profile.capital_share) == ("lead1h", "1h", D("0.10"))
     assert REPOSITORY.profile_capital("lead_consensus_1h") == D(100)
@@ -58,10 +59,10 @@ def test_the_repository_profile_follows_spot_lead_traders_on_a_tenth_of_the_acco
 
 def test_the_4h_profile_loosens_its_own_rules_and_waits_for_the_analysts_approval() -> None:
     """D-059: lead_consensus_1h's mechanism on the 4h candles, each rule of its own one step
-    looser, and no entry without the analyst's explicit opinion."""
+    looser, and no entry without the analyst's explicit opinion. Off since D-061."""
     profile = REPOSITORY.profiles["lead_consensus_llm_4h"]
     strict = REPOSITORY.profiles["lead_consensus_1h"]
-    assert profile.enabled and profile.family is Family.LEAD_CONSENSUS
+    assert not profile.enabled and profile.family is Family.LEAD_CONSENSUS
     assert (profile.code, profile.capital_share) == ("leadllm4h", strict.capital_share)
     # at each 4h close, with the legacy profiles whose research it shares
     assert (profile.timeframe, profile.cycle, profile.cadence) == ("4h", None, "4h")
@@ -153,10 +154,11 @@ def test_a_strong_dislike_is_recorded_as_the_analysts_refusal_not_as_a_low_score
 def test_the_flow_test_profile_follows_the_busiest_traders_and_buys_on_one() -> None:
     """D-054: with the market down the traders of lead_consensus_1h barely trade, so this one
     follows whoever trades most often, whatever the results, on the 15m candles. D-060 renamed
-    it from temp_cp_trade_validation and kept its code, which its positions carry."""
+    it from temp_cp_trade_validation and kept its code, which its positions carry. D-061 halved
+    its share: the same trades, half the money at risk."""
     profile = REPOSITORY.profiles["copy_trade_15m"]
     assert profile.enabled and profile.family is Family.LEAD_CONSENSUS
-    assert (profile.code, profile.timeframe, profile.capital_share) == ("tcpv15m", "15m", D("0.40"))
+    assert (profile.code, profile.timeframe, profile.capital_share) == ("tcpv15m", "15m", D("0.20"))
     assert (profile.cycle, profile.cadence) == (timedelta(minutes=15), "15m")
     # D-060: four slots, and both the budget and the open-risk cap hold four positions
     allocation = profile.allocation
@@ -217,19 +219,24 @@ def test_the_enabled_shares_still_add_up_to_the_whole_account() -> None:
     # D-052 took half of each rejected pair-local profile; D-053 the rest of both, which are
     # off, and 0.10 from each main profile; D-054 lent half of it to the flow test, which
     # D-056 split with the high-risk one; D-059 gave half of the rest to the 4h profile;
-    # D-060 gave the flow test the high-risk one's share, now off, and 0.10 of each main one
+    # D-060 gave the flow test the high-risk one's share, now off, and 0.10 of each main one;
+    # D-061 gave the main ones the shares of the two lead profiles that could not trade, now
+    # off, and half of the flow test's
     assert shares == {
-        "swing_trend": D("0.15"),
-        "momentum_alpha": D("0.10"),
+        "swing_trend": D("0.35"),
+        "momentum_alpha": D("0.30"),
         "alt_atr": D("0.05"),
         "pair_pullback_1h": D("0.10"),
-        "lead_consensus_1h": D("0.10"),
-        "lead_consensus_llm_4h": D("0.10"),
-        "copy_trade_15m": D("0.40"),
+        "copy_trade_15m": D("0.20"),
     }
-    assert not REPOSITORY.profiles["pair_breakout_1h"].enabled
-    assert not REPOSITORY.profiles["pair_range_1h"].enabled
-    assert not REPOSITORY.profiles["temp_cp_trade_high_risk_validation"].enabled
+
+
+def test_no_enabled_profile_calls_the_analyst() -> None:
+    """D-061: a year of its calls costs about 380 USD, and the 4h profiles that had it make about
+    20 USDT in the lab. Their other ``llm`` values stay, for turning it on again."""
+    assert not any(p.llm.enabled for p in REPOSITORY.enabled_profiles().values())
+    for name in ("swing_trend", "momentum_alpha", "alt_atr"):
+        assert REPOSITORY.profiles[name].llm.weight > 0
 
 
 @pytest.mark.parametrize(

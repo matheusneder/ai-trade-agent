@@ -63,7 +63,7 @@ def test_open_with_fok_then_list_and_close(env_file: Path) -> None:
     assert list_id.startswith("ta1-man-")
     tp = fake.order_by_client_id(list_id.replace("-L", "-TP"))
     assert tp is not None and tp.is_open
-    assert tp.stop_price == D("65019.78")  # ask 63000 +0.2% slippage → 63126 × 1.03
+    assert tp.stop_price == D("64890")  # ask 63000 × 1.03, not the limit (63126, D-061)
     code, data, _ = _run(fake, env_file, "lists")
     assert [ol["listClientOrderId"] for ol in data] == [list_id]
     code, data, _ = _run(

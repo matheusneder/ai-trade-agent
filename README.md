@@ -78,7 +78,7 @@ The agent needs PostgreSQL and the keys in the `.env`. At startup, it applies th
 - reconciles every 5 minutes and reacts to User Data Stream events;
 - evaluates the stop conditions every minute (`config/stop_conditions.yaml`);
 - collects news every 15 minutes;
-- with a `lead_consensus` profile enabled, reads the lead traders of Binance's Spot Copy Trading every hour, and every 15 minutes in the copy trading flow test ([architecture](doc/03-architecture.md), §6.4);
+- with a `lead_consensus` profile enabled, reads the lead traders of Binance's Spot Copy Trading: every 15 minutes in the copy trading flow test, the only one on today, and every hour in the others ([architecture](doc/03-architecture.md), §6.4);
 - builds the universe and runs the decision cycle of each enabled profile at the candle close (the current profiles use 4h, 1h and, in the copy trading flow test, 15m).
 
 Use **Demo Mode** (`TA_BINANCE_ENV=demo`) to run the agent: the Spot Testnet has only ~20 days of history, and the universe ends up empty (see [`doc/runbook.md`](doc/runbook.md)). With `TA_TRADING_ENABLED=false` (the default), the agent runs in **simulation**: it decides and records the entries and exits as events, without sending orders. With Telegram configured (`TA_TELEGRAM_BOT_TOKEN` and `TA_TELEGRAM_CHAT_ID`), it sends alerts and accepts `/status`, `/pause`, `/resume`, `/halt` and `/flatten` (the latter with a confirmation code).
@@ -118,6 +118,8 @@ The windows go from 2023-01-01 to 2026-09-01 by default (`--start`, `--end`). Th
 ## Market analyst
 
 Collects public news and metrics, triages them with `claude-sonnet-5` and produces a market reading (`MarketView`) with `claude-opus-5`. The safety rules are enforced by code: the LLM can only veto assets and reduce exposure. Models, sources, budget (US$ 5/day) and limits live in `config/research.yaml`; the key goes in the `.env` (`ANTHROPIC_API_KEY`).
+
+The analyst has been off in every enabled profile since 2026-12-02: it costs about US$ 380 a year, far more than those profiles make ([lab results](doc/lab-results.md), §2.13). `llm.enabled: true` turns it on again in a profile.
 
 TA must independently meet the entry threshold; positive LLM sentiment cannot raise its score. A profile with `llm.enabled: false` uses neutral exposure and makes no decision-cycle research calls. Research reserves US$1 before a cycle, with a ten-minute cycle timeout. Bounded mode omits provider web tools (their added input cost cannot be bounded), retains RSS/news analysis, and alerts on reductions or omissions. Uncertain billed calls retain their reservation. See [validation and recovery](doc/hardening-validation.md) for economics, experimental risk modes and local recovery tools.
 

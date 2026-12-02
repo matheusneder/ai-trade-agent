@@ -130,6 +130,25 @@ def test_trailing_stop_effective_price_drives_notional_check() -> None:
         build_opoco(tiny, protection, IDS, BTC)
 
 
+def test_build_opoco_checks_each_leg_against_the_worst_price_the_entry_may_fill_at() -> None:
+    """D-061: a FOK entry fills between the best ask and its limit, so the stop has to be below
+    the ask and the target above the limit."""
+    entry = EntryOrder("BTCUSDT", D("0.001"), D("63126"), expected_price=D("63000"))
+    between = Protection(TrailingTakeProfit(D("63050"), 100), FixedStop(D("63050")))
+    with pytest.raises(OrderValidationError) as info:
+        build_opoco(entry, between, IDS, BTC)
+    assert info.value.violations == [
+        "ativação do take-profit deve ficar acima do preço de referência",
+        "stop deve ficar abaixo do preço de referência",
+    ]
+    # the same for what a trailing stop would sell for: 5 USDT from the limit, less from the ask
+    trailing = Protection(TRAILING_TP, TrailingStop(1000))
+    build_opoco(EntryOrder("BTCUSDT", D("0.00009"), D("62000")), trailing, IDS, BTC)
+    small = EntryOrder("BTCUSDT", D("0.00009"), D("62000"), expected_price=D("61800"))
+    with pytest.raises(OrderValidationError, match="perna de stop"):
+        build_opoco(small, trailing, IDS, BTC)
+
+
 def test_build_oco_for_existing_position() -> None:
     params = build_oco(
         "BTCUSDT",

@@ -84,6 +84,15 @@ class EntryOrder:
     quantity: Decimal
     limit_price: Decimal
     mode: EntryMode = EntryMode.LIMIT_FOK
+    expected_price: Decimal | None = None
+    """Where the purchase should fill: the best ask of a FOK entry, whose limit adds the slippage
+    tolerance. ``None``: the limit price."""
+
+    @property
+    def reference_price(self) -> Decimal:
+        """What the protection is counted from (D-061). Counted from the limit, the stop sat the
+        whole tolerance closer to the purchase than the policy says: 12% of a 15m stop."""
+        return self.limit_price if self.expected_price is None else self.expected_price
 
 
 type Params = dict[str, ParamValue]
@@ -191,9 +200,11 @@ def build_opoco(
     problems += rules.qty_violations(qty)
     problems += rules.notional_violations(price, qty, label="entrada")
 
+    # the entry fills between the expected price and the limit: each leg has to hold at the worse
+    lowest = min(price, entry.reference_price)
     above = _take_profit_leg(protection.take_profit, rules, price, ids.take_profit_id, problems)
-    below = _stop_leg(protection.stop, rules, price, ids.stop_id, problems)
-    _exit_notional(protection, rules, price, qty * (1 - fee_buffer), problems)
+    below = _stop_leg(protection.stop, rules, lowest, ids.stop_id, problems)
+    _exit_notional(protection, rules, lowest, qty * (1 - fee_buffer), problems)
     if problems:
         raise OrderValidationError(problems)
 

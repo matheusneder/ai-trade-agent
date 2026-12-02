@@ -204,9 +204,10 @@ def plan_entries(
             tier_room,
         )
         if profile.entry.order is EntryMode.LIMIT_FOK:
-            price = candidate.ask * (1 + Decimal(profile.entry.max_slippage_bps) / BIPS)
+            expected = candidate.ask
+            price = expected * (1 + Decimal(profile.entry.max_slippage_bps) / BIPS)
         else:
-            price = candidate.bid
+            expected = price = candidate.bid
         rules = candidate.member.rules
         qty = rules.round_qty(notional / price) if notional > 0 else ZERO
         if qty <= 0 or rules.notional_violations(price, qty):
@@ -225,7 +226,7 @@ def plan_entries(
                 tier=tier,
                 setup=candidate.signal.setup or "",
                 score=score,
-                entry=EntryOrder(symbol, qty, price, profile.entry.order),
+                entry=EntryOrder(symbol, qty, price, profile.entry.order, expected),
                 policy=_policy(profile, candidate.signal, stop_pct, execution_cost_pct),
                 notional=cost,
                 risk=risk,

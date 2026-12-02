@@ -98,7 +98,14 @@ def _plan_digest(profile_name: str) -> str:
         candidates=candidates,
         execution_cost_pct=Decimal("0.3"),
     )
-    return hashlib.sha256(repr(plan).encode()).hexdigest()
+    # the fields the base commit has: what the protection is counted from (D-061) came later and
+    # has tests of its own
+    ideas = [
+        (i.profile, i.profile_code, i.symbol, i.tier, i.setup, i.score, i.entry.quantity,
+         i.entry.limit_price, i.entry.mode, i.policy, i.notional, i.risk)
+        for i in plan.ideas
+    ]  # fmt: skip
+    return hashlib.sha256(repr((ideas, plan.rejections)).encode()).hexdigest()
 
 
 def snapshot() -> dict[str, str]:

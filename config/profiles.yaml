@@ -13,16 +13,16 @@ profiles:
     # Recalibrated on 2026-10-01: median of the 15 trainings of the optimized walk-forward
     # (var/lab/walk-forward-swing_trend-otimizado-20261001-190610.md, 4h candles
     # since 2021-10). Risk, break-even and maximum holding are not optimized by the
-    # lab and stay as they were. Activation 13% since 2026-10-25 (D-041; its 1.5% of risk
-    # went to 0.75% on 2026-11-02, D-047, doc/lab-results.md section 2.12),
-    # doc/lab-results.md section 2.9).
+    # lab and stay as they were. Activation 13% since 2026-10-25 (D-041, doc/lab-results.md,
+    # section 2.9; its 1.5% of risk went to 0.75% on 2026-11-02, D-047, section 2.12) and 20%
+    # since 2026-12-02 (D-061, section 2.13), with the Demo as its validation.
     code: swg
     enabled: true
-    capital_share: 0.15        # Main allocation: 150 USDT (D-060, was 0.25: 0.10 went to copy_trade_15m)
+    capital_share: 0.35        # Main allocation: 350 USDT (D-061: 0.10 back from each of the idle lead profiles' and copy_trade_15m's)
     timeframe: 4h
     tiers: {core: 0.70, large: 0.30, mid: 0.0, small: 0.0}
     allocation:
-      max_open_positions: 2    # Lots of ~25 USDT at the 4.5% stop cap (~42 at 0.25, D-060; ~58 at 0.35; ~147 at 1.5%, D-047)
+      max_open_positions: 2    # Lots of ~58 USDT at the 4.5% stop cap (~25 at 0.15, D-060; ~147 at 1.5%, D-047)
       max_position_pct: 0.42
       cash_reserve_pct: 0.15   # 15% liquidity for rebalancing
       risk_per_trade_pct: 0.75  # D-047 (was 1.5): the lab's own path stays under the 15% halt
@@ -32,7 +32,9 @@ profiles:
       max_slippage_bps: 18
     protection:
       stop: {mode: fixed, atr_mult: 3.1, max_pct: 4.5}   # walk-forward: atr_mult 3.1 (was 2.9)
-      take_profit: {mode: trailing, activation_pct: 13.0, trailing_delta_bps: 100}   # D-041: activation 13 (was 9.7)
+      # D-061: activation 20 (was 13, D-041; 9.7 before). Back to 13 if, over the first 15 trades
+      # that pass +13%, 20 made less than the tape's replay at 13 (doc/lab-results.md, 2.13)
+      take_profit: {mode: trailing, activation_pct: 20.0, trailing_delta_bps: 100}
       break_even_after_r: 1.2  # Moves the stop to 0 after 1.2R of profit (removes reversal risk)
       break_even_intrabar: true  # D-047: also checked on the bid every minute
       max_holding: 18d
@@ -47,6 +49,7 @@ profiles:
       # the pumped alts the universe picks up stopped out inside their noise (doc/lab-results.md, 2.4)
       min_stop_atr: 1.5
     llm:
+      enabled: false           # D-061: the analyst costs far more than the 4h profiles make; the rest is for turning it on again
       weight: 0.25
       min_confidence: 0.65
       on_failure: ta_only_reduced
@@ -56,14 +59,15 @@ profiles:
     # (var/lab/walk-forward-momentum_alpha-otimizado-20261001-181357.md, 4h candles
     # since 2021-10). Stop cap and TP activation revised on 2026-10-16 (D-034): chosen
     # on 2023-2024 and confirmed on 2025-2026 with 5m intra-candle exits, break-even
-    # and maximum holding simulated (doc/lab-results.md).
+    # and maximum holding simulated (doc/lab-results.md). Activation 20% since 2026-12-02
+    # (D-061, section 2.13).
     code: mom
     enabled: true
-    capital_share: 0.10        # Tactical allocation: 100 USDT (D-060, was 0.20: 0.10 went to copy_trade_15m)
+    capital_share: 0.30        # Tactical allocation: 300 USDT (D-061: 0.10 back from each of the idle lead profiles' and copy_trade_15m's)
     timeframe: 4h              # Moved from 1h to 4h to remove noise and fees
     tiers: {core: 0.30, large: 0.50, mid: 0.20, small: 0.0}
     allocation:
-      max_open_positions: 2    # Lots of ~12 USDT at the 6.5% stop cap (~23 at 0.20, D-060; ~35 at 0.30; ~69 at 1.5%, D-047)
+      max_open_positions: 2    # Lots of ~35 USDT at the 6.5% stop cap (~12 at 0.10, D-060; ~69 at 1.5%, D-047)
       max_position_pct: 0.42
       cash_reserve_pct: 0.15
       risk_per_trade_pct: 0.75  # D-047 (was 1.5): the lab's own path stays under the 15% halt
@@ -73,7 +77,7 @@ profiles:
       max_slippage_bps: 20
     protection:
       stop: {mode: fixed, atr_mult: 3.0, max_pct: 6.5}   # D-034: cap 6.5 (was 5.0); atr_mult from the walk-forward
-      take_profit: {mode: trailing, activation_pct: 13.0, trailing_delta_bps: 130}   # D-034: activation 13 (was 9.5)
+      take_profit: {mode: trailing, activation_pct: 20.0, trailing_delta_bps: 130}   # D-061: activation 20 (was 13, D-034; 9.5 before), with swing_trend's stop criterion
       break_even_after_r: 1.0  # Protects the capital right at 1.0R
       break_even_intrabar: true  # D-047: also checked on the bid every minute
       max_holding: 6d          # Quick exit if the thesis does not expand
@@ -85,7 +89,8 @@ profiles:
       rsi_pullback_max: 35.0   # walk-forward: median equal to the previous one
       vol_rel_min: 2.6         # walk-forward (was 2.2)
       min_stop_atr: 2.0        # D-039: no setup with the 6.5% stop below 2 ATR (ATR above 3.25%)
-    llm: 
+    llm:
+      enabled: false           # D-061
       weight: 0.30
       min_confidence: 0.60
       on_failure: ta_only_reduced  # Does not block entries if the LLM API is unstable
@@ -127,6 +132,7 @@ profiles:
       rsi_pullback_max: 38.0
       vol_rel_min: 1.8         # sweep 1.6-2.8: 1.6-2.0 best on both periods
     llm:
+      enabled: false           # D-061
       weight: 0.25
       min_confidence: 0.65
       on_failure: ta_only_reduced
@@ -227,10 +233,12 @@ profiles:
   # Size, stop, target and exits are the profile's own: no trade is ever copied. The source is
   # Binance's website, public but undocumented: without fresh data no entry goes out. A
   # `cycle` shorter than the timeframe makes it decide between the closes, since the trades
-  # arrive between them (D-053); since D-055 it decides at each 1h close again.
+  # arrive between them (D-053); since D-055 it decides at each 1h close again. Off since D-061:
+  # its selection followed at most two traders, and two on the same asset are its minimum, so
+  # none of its 368 cycles could have opened a position.
   lead_consensus_1h:
     code: lead1h
-    enabled: true
+    enabled: false
     family: lead_consensus
     # 100 USDT (D-059): the 0.40 of D-053 (the 0.05 of pair_breakout_1h and of pair_range_1h,
     # and 0.10 each from swing_trend and momentum_alpha), half of it lent to
@@ -294,10 +302,11 @@ profiles:
   # ranking, still needs two of them on the same asset, buys a dip (a close below the EMA 20)
   # unless the pair is in a local downtrend, and carries a wider risk budget. It decides at
   # each 4h close with swing_trend, momentum_alpha and alt_atr, so the four share one
-  # research (D-032).
+  # research (D-032). Off since D-061: following 4 to 6 traders, it never saw two of them on the
+  # same asset in its 63 cycles.
   lead_consensus_llm_4h:
     code: leadllm4h
-    enabled: true
+    enabled: false
     family: lead_consensus
     capital_share: 0.10        # 100 USDT: half of the 0.20 of lead_consensus_1h (D-059)
     timeframe: 4h              # no shorter cycle: each one with a candidate would be a research
@@ -378,23 +387,24 @@ profiles:
   # follows barely trade, and it needs two of them on the same asset, so its flow (selection,
   # readings, consensus, the candles' confirmation, entry, protection and exits) has gone
   # untested. This one follows the traders that trade most often, whatever their results, buys
-  # what a single one of them bought and decides at each 15m close. Turn it off and give its
-  # share back once the flow is validated: 0.20 came from lead_consensus_1h (D-054, D-056), 0.10
-  # each from swing_trend and momentum_alpha (D-060). Named temp_cp_trade_validation until D-060;
-  # its code, in the order IDs and the positions' records, stays the same.
+  # what a single one of them bought and decides at each 15m close. The flow ran, and since D-061
+  # it is an experiment on half the share with an end: turn it off if the net result per trade
+  # averages below zero after 60 trades, or below +0.25% after 115 (doc/lab-results.md, 2.13).
+  # Named temp_cp_trade_validation until D-060; its code, in the order IDs and the positions'
+  # records, stays the same.
   copy_trade_15m:
     code: tcpv15m
     enabled: true
     family: lead_consensus
-    # 400 USDT (D-060, was 0.10): the 0.10 of temp_cp_trade_high_risk_validation, now off, and
-    # 0.10 each from swing_trend and momentum_alpha
-    capital_share: 0.40
+    # 200 USDT (D-061, was 0.40): what the test teaches comes from the number of trades, not
+    # from their size, and swing_trend and momentum_alpha got 0.10 each back
+    capital_share: 0.20
     timeframe: 15m             # confirmation, stop and risk budget on the 15m candles
     cycle: 15m                 # the timeframe itself: at each 15m close
     tiers: {core: 0.70, large: 0.70, mid: 0.70, small: 0.0}
     allocation:
       max_open_positions: 4    # D-060 (was 2)
-      max_position_pct: 0.175  # D-060 (was 0.35): 70 USDT, so four lots fit the 280 USDT budget
+      max_position_pct: 0.175  # D-060 (was 0.35): 35 USDT since D-061, so four lots fit the 140 USDT budget
       cash_reserve_pct: 0.30
       risk_per_trade_pct: 0.5
     entry:

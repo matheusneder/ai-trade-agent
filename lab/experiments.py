@@ -35,17 +35,24 @@ carries after D-047:
   break-even;
 * ``Rdemo``: the profiles that traded on the Demo in 2026-10 (before D-039 and D-041) on the
   forward window, to check that the lab reproduces the Demo's result;
-* ``Rfinal`` and ``Rfinal_fwd``: the repository profiles as they are after D-047 (no override),
-  on the 15 windows and on the forward window: the "after" of the review's comparison.
+* ``Rfinal`` and ``Rfinal_fwd``: the repository profiles as they were after D-047 (only the 13%
+  activation, ``FINAL``, which D-061 changed), on the 15 windows and on the forward window: the
+  "after" of the review's comparison.
 
 On ``--alts`` the forward runs take the tier lists, the 18 volatile alts and the alts the Demo
 traded or saw in 2026-10 (``REVIEW_ALTS``), each under the universe's 24h volume gate.
+
+The ``activation`` matrix (2026-12-02, D-061) is the repository's ``swing_trend`` and
+``momentum_alpha`` with the take-profit activation at 13% (before D-061), 16, 20, 25 and 30%:
+``act`` on the 15 windows, and 13 and 20% on the forward window (``act_fwd``) and on the bear
+market of 2021-10 to 2022-12 (``act_bear``, tier lists only: the alts' candles start in 2022-10).
 
 Usage::
 
     uv run python -m lab.experiments --list
     uv run python -m lab.experiments --only A B --jobs 8
     uv run python -m lab.experiments --matrix review --jobs 6
+    uv run python -m lab.experiments --matrix activation --jobs 6
 """
 
 import argparse
@@ -97,12 +104,25 @@ INTRABAR: dict[str, Any] = {"protection": {"break_even_intrabar": True}}
 NO_BREAK_EVEN: dict[str, Any] = {
     "protection": {"break_even_after_r": None, "break_even_intrabar": False}
 }
+ACTIVATION_13: dict[str, Any] = {"take_profit": {"activation_pct": 13.0}}
 REVIEWED: dict[str, dict[str, Any]] = {
-    "swing_trend": {"allocation": {"risk_per_trade_pct": 1.5}, **AT_CLOSE},
-    "momentum_alpha": {"allocation": {"risk_per_trade_pct": 1.5}, **AT_CLOSE},
-    "alt_atr": AT_CLOSE,
+    name: {
+        "allocation": {"risk_per_trade_pct": 1.5},
+        "protection": {**AT_CLOSE["protection"], **ACTIVATION_13},
+    }
+    for name in ("swing_trend", "momentum_alpha")
+} | {"alt_atr": AT_CLOSE}
+"""The values the review ran on (before D-047 and D-061 changed them in
+``config/profiles.yaml``)."""
+FINAL: dict[str, dict[str, Any]] = {
+    "swing_trend": {"protection": ACTIVATION_13},
+    "momentum_alpha": {"protection": ACTIVATION_13},
+    "alt_atr": {},
 }
-"""The values the review ran on (before D-047 changed them in ``config/profiles.yaml``)."""
+"""What D-061 changed since the review's final profiles."""
+ACTIVATIONS = (13, 16, 20, 25, 30)
+BEAR = ("--start", "2021-10-01", "--end", "2023-01-01", "--window-months", "3")
+"""A bear market that was never a validation window."""
 DEMO_ERA: dict[str, dict[str, Any]] = {
     "swing_trend": {
         "allocation": {"risk_per_trade_pct": 1.2},
@@ -243,9 +263,11 @@ def review_matrix(profiles: dict[str, Any]) -> list[Experiment]:
             Experiment(f"Rfwd-{name}", "Rfwd", name, reviewed, (*FORWARD, *basket), True),
             Experiment(f"Rfwd_be-{name}", "Rfwd_be", name, intrabar, args=FORWARD),
             Experiment(f"Rfwd_be-{name}", "Rfwd_be", name, intrabar, (*FORWARD, *basket), True),
-            Experiment(f"Rfinal-{name}", "Rfinal", name),
-            Experiment(f"Rfinal_fwd-{name}", "Rfinal_fwd", name, args=FORWARD),
-            Experiment(f"Rfinal_fwd-{name}", "Rfinal_fwd", name, {}, (*FORWARD, *basket), True),
+            Experiment(f"Rfinal-{name}", "Rfinal", name, FINAL[name]),
+            Experiment(f"Rfinal_fwd-{name}", "Rfinal_fwd", name, FINAL[name], FORWARD),
+            Experiment(
+                f"Rfinal_fwd-{name}", "Rfinal_fwd", name, FINAL[name], (*FORWARD, *basket), True
+            ),
         ]
         if name in DEMO_ERA:
             no_break_even = merge(reviewed, NO_BREAK_EVEN)
@@ -266,6 +288,25 @@ def review_matrix(profiles: dict[str, Any]) -> list[Experiment]:
             for alts in (False, True)
         ),
     ]
+
+
+def activation_matrix(profiles: dict[str, Any]) -> list[Experiment]:
+    """The activations of D-061, on the tier lists and on ``--alts``."""
+    experiments: list[Experiment] = []
+    for name in ("swing_trend", "momentum_alpha"):
+        basket = ("--pairs", *tier_pairs(profiles[name]), *REVIEW_ALTS)
+        for pct in ACTIVATIONS:
+            label = f"act{pct}-{name}"
+            change = {"protection": {"take_profit": {"activation_pct": float(pct)}}}
+            experiments += [Experiment(label, "act", name, change, alts=a) for a in (False, True)]
+            if pct in (13, 20):
+                fwd, forward_alts = f"{label}-fwd", (*FORWARD, *basket)
+                experiments += [
+                    Experiment(fwd, "act_fwd", name, change, FORWARD),
+                    Experiment(fwd, "act_fwd", name, change, forward_alts, True),
+                    Experiment(f"{label}-bear", "act_bear", name, change, BEAR),
+                ]
+    return experiments
 
 
 def profiles_file(config: dict[str, Any], experiment: Experiment, directory: Path) -> Path:
@@ -319,7 +360,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--profiles-file", type=Path, default=PROFILES)
     parser.add_argument(
-        "--matrix", choices=MATRICES, default="d044", help="matriz: D-044 ou a revisão (D-047)"
+        "--matrix",
+        choices=MATRICES,
+        default="d044",
+        help="matriz: D-044, a revisão (D-047) ou a ativação (D-061)",
     )
     parser.add_argument("extra", nargs="*", help="argumentos extras do walk_forward (após --)")
     return parser.parse_args(argv)
@@ -328,6 +372,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 MATRICES: dict[str, Callable[[dict[str, Any]], list[Experiment]]] = {
     "d044": matrix,
     "review": review_matrix,
+    "activation": activation_matrix,
 }
 
 

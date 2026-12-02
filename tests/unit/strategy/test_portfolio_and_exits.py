@@ -73,6 +73,7 @@ def test_sizing_by_risk_per_trade() -> None:
     # risk 0.5% of 1000 = 5; stop 2% → notional 250; per-position cap 25% = 250
     assert idea.entry.quantity == D("2.496")  # 250 / 100.15 = 2.4962…, rounded to the step
     assert idea.entry.limit_price == D("100.15")
+    assert idea.entry.reference_price == D("100")  # D-061: the ask, without the tolerance
     assert idea.entry.mode is EntryMode.LIMIT_FOK
     assert idea.policy.stop_pct == D("2")
     assert idea.risk == pytest.approx(idea.notional * D("0.02"))
@@ -250,6 +251,7 @@ def test_maker_entry_uses_bid() -> None:
     )
     [idea] = _plan(profile=maker, candidates=[_candidate("AAAUSDT", price="100")]).ideas
     assert idea.entry.limit_price == D("100")
+    assert idea.entry.reference_price == D("100")  # a maker entry fills at its own price
     assert idea.entry.mode is EntryMode.LIMIT_MAKER_GTC
 
 
