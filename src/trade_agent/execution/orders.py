@@ -200,9 +200,11 @@ def build_opoco(
     problems += rules.qty_violations(qty)
     problems += rules.notional_violations(price, qty, label="entrada")
 
+    # the entry fills between the expected price and the limit: each leg has to hold at the worse
+    lowest = min(price, entry.reference_price)
     above = _take_profit_leg(protection.take_profit, rules, price, ids.take_profit_id, problems)
-    below = _stop_leg(protection.stop, rules, price, ids.stop_id, problems)
-    _exit_notional(protection, rules, price, qty * (1 - fee_buffer), problems)
+    below = _stop_leg(protection.stop, rules, lowest, ids.stop_id, problems)
+    _exit_notional(protection, rules, lowest, qty * (1 - fee_buffer), problems)
     if problems:
         raise OrderValidationError(problems)
 

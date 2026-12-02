@@ -236,10 +236,10 @@ The flow works, and since D-061 `copy_trade_15m` is an experiment with an end. C
 SELECT count(realized_pnl) AS trades, round(avg(realized_pnl / entry_quote) * 100, 2) AS mean_net_pct,
        round(sum(realized_pnl), 2) AS pnl
 FROM positions
-WHERE profile = 'tcpv15m' AND state = 'closed' AND opened_at >= '<deploy of D-061>';
+WHERE profile = 'tcpv15m' AND state = 'closed' AND created_at >= '<deploy of D-061>';
 ```
 
-Turn it off (`enabled: false`, give its 0.20 to other profiles and restart the agent) if `mean_net_pct` is below 0 after 60 trades, or below 0.25 after 115. `realized_pnl` is after every fee, the ones paid in BNB included. At the pace of late November (19 trades in 13 days) that is about six and eleven weeks.
+Turn it off (`enabled: false`, give its 0.20 to other profiles and restart the agent) if `mean_net_pct` is below 0 after 60 trades, or below 0.25 after 115. `realized_pnl` is after every fee, the ones paid in BNB included. The query counts from `created_at` because `opened_at` is only written when the position gets its protection: a position closed without one would be left out. At the pace of late November (19 trades in 13 days) that is about six and eleven weeks.
 
 ## 3. Telegram commands
 
