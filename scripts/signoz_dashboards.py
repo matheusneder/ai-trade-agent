@@ -102,6 +102,46 @@ FROM (
 HAVING count() > 0
 """
 
+# One row per position, that is, per set of orders of one operation (the entry, its take-profit
+# and stop, the market sell): the same table as Grafana's "Últimas ordens", from the newest log of
+# each position, which carries the whole order (``PositionService``). The logs before that have no
+# ``created_at``. The trigger only counts once closed: a sell that failed leaves its
+# ``exit_reason`` on a position that went back to protected. The quantity stays text: SigNoz would
+# cut its decimals. The two ``mapContains`` let ClickHouse skip the other logs by their indexes.
+LATEST_ORDERS = """
+SELECT replaceOne(substring(log['created_at'], 1, 19), 'T', ' ') AS criada_em,
+    replaceOne(substring(log['closed_at'], 1, 19), 'T', ' ') AS vendida_em,
+    if(log['state'] = 'closed', log['exit_reason'], '') AS gatilho, log['symbol'] AS par,
+    round(toFloat64OrNull(log['entry_quote']), 2) AS valor_compra,
+    round(toFloat64OrNull(log['exit_quote']), 2) AS valor_venda,
+    log['entry_qty'] AS quantidade,
+    round(toFloat64OrNull(log['pnl']), 2) AS pnl, log['profile'] AS perfil,
+    toFloat64OrNull(log['entry_price']) AS preco_compra,
+    toFloat64OrNull(log['exit_price']) AS preco_venda
+FROM (
+    SELECT id, log, row_number() OVER (ORDER BY log['created_at'] DESC, id DESC) AS recency
+    FROM (
+        SELECT attributes_number['position_id'] AS id, argMax(attributes_string, timestamp) AS log
+        FROM signoz_logs.distributed_logs_v2
+        WHERE resources_string['service.name'] = 'agent'
+            AND mapContains(attributes_number, 'position_id')
+            AND mapContains(attributes_string, 'created_at')
+        GROUP BY id
+    )
+    WHERE log['state'] != 'rejected'
+)
+WHERE recency <= 20 OR log['state'] != 'closed'
+ORDER BY recency
+"""
+LATEST_ORDERS_HELP = (
+    "As 20 ordens mais recentes e todas as que continuam abertas, uma linha por operação (a "
+    "compra, o take profit e o stop loss juntos). Não depende do intervalo selecionado. Ordem "
+    "aberta fica sem venda, gatilho e PnL. Entradas que a Binance recusou ou que expiraram sem "
+    "comprar não aparecem. Horários em UTC; valores totais e preços médios em USDT; o PnL já "
+    "desconta as taxas. Vem dos logs do agente: uma ordem some quando o último log dela passa da "
+    "retenção do SigNoz."
+)
+
 type Json = dict[str, Any]
 type Cell = tuple[str, Json, int, int]  # panel key, panel, width, height
 
@@ -300,6 +340,16 @@ def number(
 def listing(title: str, query: Json, fields: Sequence[Json], *, description: str = "") -> Json:
     spec = {"selectFields": list(fields)}
     return _panel(title, "signoz/ListPanel", spec, [query], request="raw", description=description)
+
+
+def table(title: str, query: Json, *, decimals: int = 2, description: str = "") -> Json:
+    spec = {
+        "visualization": {"timePreference": "global_time"},
+        "formatting": {"decimalPrecision": str(decimals)},
+    }
+    return _panel(
+        title, "signoz/TablePanel", spec, [query], request="scalar", description=description
+    )
 
 
 # ================================================================== dashboards
@@ -513,6 +563,24 @@ def _operation() -> Json:
                             4,
                         ),
                     ],
+                ],
+            ),
+            (
+                "Ordens",
+                [
+                    [
+                        cell(
+                            "latest-orders",
+                            table(
+                                "Últimas ordens",
+                                sql(LATEST_ORDERS),
+                                decimals=4,  # the prices of the cheap assets
+                                description=LATEST_ORDERS_HELP,
+                            ),
+                            12,
+                            16,
+                        )
+                    ]
                 ],
             ),
             (

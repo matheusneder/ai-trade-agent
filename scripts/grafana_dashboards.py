@@ -50,6 +50,47 @@ SELECT at AS time, escopo AS metric,
     (pnl - first_value(pnl) OVER (PARTITION BY escopo ORDER BY at))::float AS value
 FROM today ORDER BY 1, 2
 """
+# One row per position, that is, per set of orders of one operation (the entry, its take-profit
+# and stop, the market sell). The trigger only counts once closed: a sell that failed leaves its
+# ``exit_reason`` on a position that went back to protected.
+LATEST_ORDERS = """
+SELECT created_at AS criada_em, closed_at AS vendida_em,
+    CASE WHEN state = 'closed' THEN exit_reason END AS gatilho, symbol AS par,
+    entry_quote::float AS valor_compra, exit_quote::float AS valor_venda,
+    entry_qty::float AS quantidade, realized_pnl::float AS pnl, profile AS perfil,
+    entry_price::float AS preco_compra, exit_price::float AS preco_venda
+FROM (
+    SELECT *, row_number() OVER (ORDER BY created_at DESC, id DESC) AS recency
+    FROM positions WHERE state <> 'rejected'
+) AS orders
+WHERE recency <= 20 OR state <> 'closed'
+ORDER BY created_at DESC, id DESC
+"""
+LATEST_ORDERS_HELP = (
+    "As 20 ordens mais recentes e todas as que continuam abertas, uma linha por operação (a "
+    "compra, o take profit e o stop loss juntos). Não depende do intervalo selecionado. Ordem "
+    "aberta fica sem venda, gatilho e PnL. Entradas que a Binance recusou ou que expiraram sem "
+    "comprar não aparecem. Valores totais e preços médios em USDT; o PnL já desconta as taxas."
+)
+# The 11 columns fit the dashboard's width, whole dates included, and the amounts keep the cents
+# (Grafana's own choice is 3 significant digits)
+LATEST_ORDERS_FIELDS = {
+    "defaults": {"custom": {"minWidth": 80}},
+    "overrides": [
+        {
+            "matcher": {"id": "byRegexp", "options": f"/^({columns})$/"},
+            "properties": [{"id": name, "value": value}],
+        }
+        for columns, name, value in (
+            ("criada_em|vendida_em", "custom.width", 160),
+            ("valor_compra|preco_compra", "custom.width", 108),
+            ("pnl", "custom.width", 66),
+            ("valor_compra|valor_venda|pnl", "decimals", 2),
+            ("preco_compra|preco_venda", "decimals", 4),
+            ("quantidade", "unit", "string"),  # as traded, every decimal
+        )
+    ],
+}
 # The market regime that gates the setups of the profiles with the regime filter (D-016), as
 # each decision cycle recorded it (D-043); the cycles before D-044 have no family nor filter flag
 # (all legacy, with the filter)
@@ -312,6 +353,7 @@ def build() -> dict[str, dict[str, Any]]:
         # the result since the start (realized + open) of the whole agent and of each profile
         panel("Ganhos e perdas por escopo (USDT)", "SELECT at AS time, 'global' AS metric, (realized_pnl + unrealized_pnl)::float AS value FROM telemetry_snapshots WHERE $__timeFilter(at) UNION ALL SELECT at AS time, key AS metric, (value->>'pnl')::float AS value FROM telemetry_snapshots, jsonb_each(profiles) WHERE $__timeFilter(at) AND value->>'pnl' IS NOT NULL ORDER BY 1, 2", unit="currencyUSD"),
         today(panel("Ganhos e perdas por escopo do dia (USDT)", DAILY_SCOPE_PNL, unit="currencyUSD", description=DAILY_SCOPE_PNL_HELP)),
+        table("Últimas ordens", LATEST_ORDERS, h=14, description=LATEST_ORDERS_HELP) | {"fieldConfig": LATEST_ORDERS_FIELDS},
         table("Estado operacional", f"SELECT key AS escopo, value AS estado FROM telemetry_snapshots, jsonb_each_text(states) WHERE {LATEST} ORDER BY 1", w=8, h=8),
         table("Mudanças de estado (risco)", "SELECT created_at AS time, payload->>'scope' AS escopo, payload->>'state' AS estado, payload->>'reason' AS motivo, payload->>'source' AS origem FROM events WHERE kind = 'risk.state_changed' AND $__timeFilter(created_at) ORDER BY created_at DESC LIMIT 50", w=16, h=8),
         table("Última execução por tarefa", "SELECT kind AS tarefa, max(created_at) AS ultima FROM events WHERE kind IN ('agent.started', 'decision.cycle', 'risk.state_changed') GROUP BY kind ORDER BY 2 DESC", h=6),

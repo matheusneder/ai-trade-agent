@@ -181,16 +181,20 @@ def _sql_panels() -> list[tuple[str, dict[str, Any]]]:
 
 
 def test_sql_queries_keep_their_own_time_bounds() -> None:
-    """The day's chart ignores the dashboard's range: no SigNoz time variable, one ``now()`` (the
-    tests evaluate the query at other instants) and nothing the querier would template."""
-    daily = {"trade-agent-operacao/pnl-scope-today"}
-    assert {name for name, _ in _sql_panels()} == daily | set(NEWEST)
+    """The day's chart and the latest orders ignore the dashboard's range: no SigNoz time variable
+    and nothing the querier would template. The day's has one ``now()``: the tests evaluate the
+    query at other instants."""
+    daily, orders = "trade-agent-operacao/pnl-scope-today", "trade-agent-operacao/latest-orders"
+    assert {name for name, _ in _sql_panels()} == {daily, orders} | set(NEWEST)
     for name, panel in _sql_panels():
-        if name not in daily:
+        if name not in {daily, orders}:
             continue
         query = _builder_specs(panel)[0]["query"]
-        assert query.count("now()") == 1, name
         assert not re.search(r"\{\{|\[\[|\$", query), name  # {{.start_timestamp}}, $var...
+        if name == orders:  # the latest ones, whenever they were
+            assert "now()" not in query, name
+            continue
+        assert query.count("now()") == 1, name
         assert "toStartOfDay(instant, 'UTC')" in query, name  # the agent's day is UTC
 
 

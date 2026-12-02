@@ -811,6 +811,43 @@
           "links": []
         }
       },
+      "latest-orders": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Últimas ordens",
+            "description": "As 20 ordens mais recentes e todas as que continuam abertas, uma linha por operação (a compra, o take profit e o stop loss juntos). Não depende do intervalo selecionado. Ordem aberta fica sem venda, gatilho e PnL. Entradas que a Binance recusou ou que expiraram sem comprar não aparecem. Horários em UTC; valores totais e preços médios em USDT; o PnL já desconta as taxas. Vem dos logs do agente: uma ordem some quando o último log dela passa da retenção do SigNoz."
+          },
+          "plugin": {
+            "kind": "signoz/TablePanel",
+            "spec": {
+              "visualization": {
+                "timePreference": "global_time"
+              },
+              "formatting": {
+                "decimalPrecision": "4"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "scalar",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/ClickHouseSQL",
+                  "spec": {
+                    "name": "A",
+                    "query": "SELECT replaceOne(substring(log['created_at'], 1, 19), 'T', ' ') AS criada_em, replaceOne(substring(log['closed_at'], 1, 19), 'T', ' ') AS vendida_em, if(log['state'] = 'closed', log['exit_reason'], '') AS gatilho, log['symbol'] AS par, round(toFloat64OrNull(log['entry_quote']), 2) AS valor_compra, round(toFloat64OrNull(log['exit_quote']), 2) AS valor_venda, log['entry_qty'] AS quantidade, round(toFloat64OrNull(log['pnl']), 2) AS pnl, log['profile'] AS perfil, toFloat64OrNull(log['entry_price']) AS preco_compra, toFloat64OrNull(log['exit_price']) AS preco_venda FROM ( SELECT id, log, row_number() OVER (ORDER BY log['created_at'] DESC, id DESC) AS recency FROM ( SELECT attributes_number['position_id'] AS id, argMax(attributes_string, timestamp) AS log FROM signoz_logs.distributed_logs_v2 WHERE resources_string['service.name'] = 'agent' AND mapContains(attributes_number, 'position_id') AND mapContains(attributes_string, 'created_at') GROUP BY id ) WHERE log['state'] != 'rejected' ) WHERE recency <= 20 OR log['state'] != 'closed' ORDER BY recency",
+                    "disabled": false,
+                    "legend": ""
+                  }
+                }
+              }
+            }
+          ],
+          "links": []
+        }
+      },
       "regime-now": {
         "kind": "Panel",
         "spec": {
@@ -1541,6 +1578,28 @@
               "height": 6,
               "content": {
                 "$ref": "#/spec/panels/positions"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Ordens",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 16,
+              "content": {
+                "$ref": "#/spec/panels/latest-orders"
               }
             }
           ]

@@ -8,15 +8,17 @@ The logs dashboard (Loki) is tested in ``test_logs.py``.
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from scripts.grafana_dashboards import DATASOURCE, LOKI, OUTPUT, build, render
+from scripts.grafana_dashboards import DATASOURCE, LATEST_ORDERS, LOKI, OUTPUT, build, render
 from sqlalchemy import text
 
 from trade_agent.persistence.db import Database
+from trade_agent.persistence.models import PositionRecord
 
 DEPLOY = Path(__file__).parents[3] / "deploy"
 PROVISIONING = DEPLOY / "grafana" / "provisioning"
@@ -62,6 +64,35 @@ def test_versioned_dashboards_match_the_generator() -> None:
 async def test_panel_queries_run_on_the_schema(db: Database, name: str, sql: str) -> None:
     async with db.engine.connect() as conn:
         await conn.execute(text(_grafana_sql(sql)))
+
+
+async def test_latest_orders_keep_every_open_one(db: Database) -> None:
+    """The 20 newest orders plus the older open ones. An entry that bought nothing is no order,
+    and the reason a failed sell left on an open position is no trigger."""
+
+    def order(hour: int, state: str, reason: str | None) -> PositionRecord:
+        return PositionRecord(
+            profile="swg", decision_id=f"order{hour}", symbol=f"S{hour}USDT", base_asset=f"S{hour}",
+            quote_asset="USDT", state=state, entry_mode="limit_fok", policy={}, planned_qty=1,
+            planned_price=1, protection_list_id=f"list{hour}", exit_reason=reason,
+            created_at=datetime(2026, 12, 1, tzinfo=UTC) + timedelta(hours=hour),
+        )  # fmt: skip
+
+    async with db.session() as session:
+        session.add_all(
+            [
+                order(0, "closed", "take_profit"),
+                order(1, "protected", "decision"),
+                *(order(hour, "closed", "stop_loss") for hour in range(2, 24)),
+                order(24, "rejected", "entry_rejected"),
+                order(25, "entry_sent", None),
+            ]
+        )
+    async with db.engine.connect() as conn:
+        rows = (await conn.execute(text(LATEST_ORDERS))).mappings().all()
+    newest = [25, *range(23, 4, -1)]
+    assert [row["par"] for row in rows] == [f"S{hour}USDT" for hour in (*newest, 1)]
+    assert [row["gatilho"] for row in rows] == [None, *["stop_loss"] * 19, None]
 
 
 async def test_alert_rule_queries_run_on_the_schema(db: Database) -> None:

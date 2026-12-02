@@ -97,6 +97,38 @@ def test_overview_matches_the_seed(grafana: GrafanaPage, seeded: Dataset) -> Non
         expect(chart.get_by_test_id(f"data-testid VizLegend series {scope}")).to_be_visible()
 
 
+def test_latest_orders_match_the_seed(grafana: GrafanaPage, seeded: Dataset) -> None:
+    page, watch = grafana
+    open_dashboard(page, watch, "ta-overview")
+    orders = sorted(
+        (p for p in seeded.positions if p.state != "rejected"),
+        key=lambda p: (p.created_at, p.id),
+        reverse=True,
+    )
+    expected = [p for i, p in enumerate(orders) if i < 20 or p.state != "closed"]
+    assert any(p.state != "closed" for p in expected) and len(orders) > 20
+    found = _result(watch, "ta-overview", "Últimas ordens")
+    for column, field in (("par", "symbol"), ("perfil", "profile")):
+        assert found.column(column) == [getattr(p, field) for p in expected], column
+    for column, field in (
+        ("valor_compra", "entry_quote"), ("valor_venda", "exit_quote"), ("pnl", "realized_pnl"),
+        ("quantidade", "entry_qty"), ("preco_compra", "entry_price"), ("preco_venda", "exit_price"),
+    ):  # fmt: skip
+        values = [getattr(p, field) for p in expected]
+        assert found.column(column) == [
+            None if v is None else pytest.approx(float(v)) for v in values
+        ], column
+    assert found.column("gatilho") == [
+        p.exit_reason if p.state == "closed" else None for p in expected
+    ]
+    for column, field in (("criada_em", "created_at"), ("vendida_em", "closed_at")):
+        times = [getattr(p, field) for p in expected]
+        assert found.column(column) == [
+            None if t is None else pytest.approx(t.timestamp() * 1000, abs=1) for t in times
+        ], column
+    expect(panel(page, "Últimas ordens")).to_contain_text(expected[0].symbol)
+
+
 Series = dict[str, list[tuple[datetime, float]]]
 
 

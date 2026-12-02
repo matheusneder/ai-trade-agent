@@ -28,6 +28,8 @@ a risk pause, an entry and a rule exit) are guaranteed at least once, so every p
 dashboard has data. :class:`Summary` holds the totals the dashboards must show.
 """
 
+import dataclasses
+import itertools
 import json
 import math
 import random
@@ -50,6 +52,8 @@ NAMESPACE = "trade-agent"
 LEAD = "lead_consensus_1h"
 """The profile that follows the lead traders (D-052): its cycles carry their reading."""
 PROFILES = ("swing_trend", "momentum_alpha", LEAD)
+CODES = {"swing_trend": "swg", "momentum_alpha": "mom", LEAD: "lead1h"}
+"""The positions (and their logs) carry the profile's code, not its name."""
 LEAD_MINUTE = 7
 """The lead tracker reads at minute 7 of every quarter of an hour."""
 LEAD_RANKING = "/bapi/futures/v1/friendly/future/spot-copy-trade/common/home-page-list"
@@ -62,6 +66,7 @@ SCOPES = ("global", *PROFILES)
 STATE_CODES = {"running": 0, "paused": 1, "halted": 2, "flattening": 3}
 CAPITAL = 1000.0
 SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "INJUSDT", "WLDUSDT", "LINKUSDT", "AVAXUSDT")
+PRICES = dict(zip(SYMBOLS, (95_000.0, 3_200.0, 140.0, 6.5, 0.75, 14.0, 17.5), strict=True))
 NEWS_SOURCES = (
     "binance",
     "derivatives",
@@ -189,6 +194,7 @@ class Summary:
     lead_http_errors: Mapping[int, int]
     lead_warnings: list[str]  # the lead tracker's warning events
     scope_pnl: Mapping[str, Sequence[tuple[int, float]]]  # trade_agent.pnl.total: (ns, value)
+    orders: Sequence[Attributes]  # the newest log of each position, by creation, newest first
 
     def daily_scope_series(self, instant: int) -> dict[str, list[tuple[int, float]]]:
         """What "Ganhos e perdas por escopo do dia" draws at ``instant`` (unix ns): per scope,
@@ -243,7 +249,37 @@ class _Position:
     opened: int
     stop: float
     take: float
+    id: int
     ret: float = 0.0
+
+    def order(self, closed: int | None = None, reason: str = "") -> dict[str, object]:
+        """The fields ``PositionService`` adds to every log of the position."""
+        price = PRICES[self.symbol]
+        fields: dict[str, object] = {
+            "profile": CODES[self.profile],
+            "created_at": _seconds(self.opened),
+            "entry_quote": f"{self.quote:.2f}",
+            "entry_price": f"{price}",
+            "entry_qty": f"{self.quote / price:.8f}",
+            # as after a sell that failed, with the position protected again: never a trigger
+            "exit_reason": "decision",
+        }
+        if closed is not None:
+            fields |= {
+                "exit_reason": reason,
+                "closed_at": _seconds(closed),
+                "exit_quote": f"{self.quote * (1 + self.ret):.6f}",
+                "exit_price": f"{price * (1 + self.ret):.6f}",
+            }
+        return fields
+
+
+def _time(log: LogRecord) -> int:
+    return log.time
+
+
+def _seconds(at: int) -> str:
+    return datetime.fromtimestamp(at // SECOND, UTC).isoformat()
 
 
 class _Open:
@@ -331,6 +367,7 @@ class _Generator:
         # portfolio: realized results before the window, split per profile
         self.realized = {p: self.rng.uniform(-45.0, 25.0) for p in PROFILES}
         self.positions: list[_Position] = []
+        self.position_ids = itertools.count(1)
         self.peak = CAPITAL + max(0.0, sum(self.realized.values())) + self.rng.uniform(5, 40)
         self.day_start = CAPITAL + sum(self.realized.values()) + self.rng.uniform(-4, 4)
         self.states = dict.fromkeys(SCOPES, "running")
@@ -575,10 +612,13 @@ class _Generator:
         self.realized[position.profile] += pnl
         self.positions.remove(position)
         self.db(parent, "UPDATE", "positions")
-        parent.log(
-            "position.closed", "info", symbol=position.symbol, state="closed", reason=reason,
-            pnl=f"{pnl:.6f}", profile=position.profile,
+        self.order_log(
+            parent, "position.closed", position, state="closed", reason=reason, pnl=f"{pnl:.6f}",
+            **position.order(at, reason),
         )  # fmt: skip
+
+    def order_log(self, parent: _Open, event: str, position: _Position, **fields: object) -> None:
+        parent.log(event, "info", position_id=position.id, symbol=position.symbol, **fields)
 
     # ------------------------------------------------------------ jobs
     def check_risk(self, minute: int, at: int) -> None:
@@ -829,6 +869,7 @@ class _Generator:
         position = _Position(
             profile, symbol, round(self.rng.uniform(80, 160), 2), parent.cursor,
             stop=stop if protected else 1.0, take=take if protected else 1.0,
+            id=next(self.position_ids),
         )  # fmt: skip
         self.positions.append(position)
         opening = parent.open("execution", "position.open")
@@ -838,7 +879,18 @@ class _Generator:
         self.exchange(submit, "/api/v3/orderList/opoco", method="POST", signed=True, weight=1)
         self.db(submit, "INSERT", "exchange_orders")
         submit.close()
-        opening.log("position.protected", "info", symbol=symbol, state="protected", profile=profile)
+        if position.id == 2:  # before the window's first entry, a FOK one that bought nothing
+            refused = dataclasses.replace(position, id=next(self.position_ids))
+            fields = {"profile": CODES[profile], "created_at": _seconds(refused.opened)}
+            self.order_log(opening, "position.open_requested", refused, state="planned", **fields)
+            opening.cursor += 250 * MS  # Binance's answer
+            self.order_log(
+                opening, "position.rejected", refused, state="rejected",
+                exit_reason="entry_rejected", closed_at=_seconds(opening.cursor), **fields,
+            )  # fmt: skip
+        self.order_log(
+            opening, "position.protected", position, state="protected", **position.order()
+        )
         opening.close()
 
     # ------------------------------------------------------------ lead traders (D-052)
@@ -998,7 +1050,11 @@ class _Generator:
         # one position opened before the window
         quote = round(self.rng.uniform(80, 160), 2)
         before = self.start - 3 * 3600 * SECOND
-        self.positions.append(_Position("swing_trend", "ETHUSDT", quote, before, 0.05, 0.10))
+        self.positions.append(
+            _Position(
+                "swing_trend", "ETHUSDT", quote, before, 0.05, 0.10, id=next(self.position_ids)
+            )
+        )
         for minute in range(self.minutes):
             at = self.start + minute * MINUTE
             self.weight = self.weight // 3  # the 1-minute window rolls over
@@ -1204,6 +1260,14 @@ class _Generator:
                     points[str(point.attributes["scope"])].append((point.time, point.value))
         return points
 
+    def newest_orders(self) -> list[Attributes]:
+        logs = sorted((log for log in self.logs if "created_at" in log.attributes), key=_time)
+        newest = {int(log.attributes["position_id"]): log.attributes for log in logs}
+        return [
+            newest[id_]
+            for id_ in sorted(newest, key=lambda i: (newest[i]["created_at"], i), reverse=True)
+        ]
+
     def telemetry(self) -> Telemetry:
         metrics = list(self.gauges.values()) + self.counters()
         error_levels = {"error", "critical", "fatal"}
@@ -1255,6 +1319,7 @@ class _Generator:
                 }
             ),
             scope_pnl=self.scope_points(),
+            orders=self.newest_orders(),
         )
         return Telemetry(self.spans, self.logs, metrics, summary)
 
