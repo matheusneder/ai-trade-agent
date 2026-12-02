@@ -1,12 +1,15 @@
 """Position service against the simulated Binance and a real PostgreSQL."""
 
 import asyncio
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from scripts.signoz_dashboards import LATEST_ORDERS
 from sqlalchemy import update
+from structlog.testing import capture_logs
 
 from tests.support.clients import fake_api
 from tests.support.fake_binance import FakeBinance, Fault
@@ -254,6 +257,32 @@ async def test_concurrent_close_sync_with_missing_external_fee(
     assert kinds.count("position.fee_unpriced") == 1
     audit = await store.get_checkpoint(f"position.fee_valuation.{position.id}")
     assert audit and audit["missing_fill_ids"]
+
+
+async def test_logs_carry_the_order_the_signoz_table_reads(
+    service: PositionService, fake: FakeBinance
+) -> None:
+    """SigNoz draws each row of "Últimas ordens" from the newest log of the position alone."""
+    read = set(re.findall(r"log\['(\w+)'\]", LATEST_ORDERS))
+    with capture_logs() as logs:
+        position = await _open(service)
+        fake.set_price("BTCUSDT", D("60500"))
+        closed = await service.sync(position)
+    by_event = {log["event"]: log for log in logs if "position_id" in log}
+    opened = by_event["position.protected"]
+    assert position.created_at is not None
+    assert (opened["position_id"], opened["profile"]) == (position.id, "mod")
+    assert opened["created_at"] == position.created_at.astimezone(UTC).isoformat(timespec="seconds")
+    assert (opened["entry_quote"], opened["entry_price"], opened["entry_qty"]) == (
+        ("630", "63000", "0.00999")
+    )
+    missing = {"closed_at", "exit_reason", "exit_quote", "exit_price", "pnl"}
+    assert read - set(opened) == missing  # nothing sold yet
+    log = by_event["position.closed"]
+    assert read <= set(log)
+    assert all(isinstance(log[field], str) for field in read)  # attributes_string in SigNoz
+    assert (log["exit_reason"], D(log["pnl"])) == ("stop_loss", closed.realized_pnl)
+    assert D(log["exit_quote"]) == closed.exit_quote
 
 
 async def test_stop_loss_closes_with_loss(service: PositionService, fake: FakeBinance) -> None:

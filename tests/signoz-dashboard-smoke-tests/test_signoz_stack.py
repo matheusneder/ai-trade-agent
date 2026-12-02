@@ -59,6 +59,32 @@ def test_every_panel_query_returns_data(
     assert signoz_dashboards.check(signoz_api, signoz_dashboards.build(), hours=hours) == 0
 
 
+def test_latest_orders_keep_every_open_one(signoz_api: httpx.Client, telemetry: Telemetry) -> None:
+    """With the limit at 3 instead of 20: the 3 newest orders plus every older open one."""
+    query = " ".join(signoz_dashboards.LATEST_ORDERS.split())
+    assert query.count("recency <= 20") == 1
+    spec = signoz_dashboards.sql(query.replace("recency <= 20", "recency <= 3"))
+    end = int(time.time() * 1000)
+    body = {
+        "schemaVersion": "v1",
+        "start": end - 60_000,
+        "end": end,
+        "requestType": "scalar",
+        "compositeQuery": {"queries": [{"type": "clickhouse_sql", "spec": spec}]},
+    }
+    response = signoz_api.post("/api/v5/query_range", json=body)
+    assert response.status_code == 200, response.text
+    (result,) = response.json()["data"]["data"]["results"]
+    orders = [o for o in telemetry.summary.orders if o["state"] != "rejected"]
+    expected = [o for i, o in enumerate(orders) if i < 3 or o["state"] != "closed"]
+    assert 3 < len(expected) < len(orders)
+    names = [column["name"] for column in result["columns"]]
+    found = [dict(zip(names, row, strict=True)) for row in result["data"]]
+    assert [(f["par"], f["perfil"], f["criada_em"]) for f in found] == [
+        (o["symbol"], o["profile"], str(o["created_at"])[:19].replace("T", " ")) for o in expected
+    ]
+
+
 # ================================================================== the day's result per scope
 DAILY = signoz_dashboards.build()["trade-agent-operacao.json"]["spec"]["panels"]["pnl-scope-today"]
 DAILY_SQL = DAILY["spec"]["queries"][0]["spec"]["plugin"]["spec"]

@@ -281,10 +281,41 @@ def test_list_panels_show_the_seeded_rows(
         expect(board.panel(key).locator("tbody")).to_contain_text("copy trading sem dados")
 
 
+def test_latest_orders_show_the_seeded_orders(
+    open_board: Callable[[str], Dashboard], telemetry: Telemetry
+) -> None:
+    """One row per order, whatever the dashboard's range: the open ones without a sale, and the
+    entry that bought nothing left out."""
+    orders = [o for o in telemetry.summary.orders if o["state"] != "rejected"]
+    assert {o["state"] for o in orders} == {"closed", "protected"}
+    assert len(orders) < len(telemetry.summary.orders) and len(orders) <= 20
+    board = open_board("trade-agent-operacao")
+    board.open(relative="30m")
+    assert board.rows("latest-orders") == len(orders)
+    panel = board.panel("latest-orders")
+    assert panel.locator("thead th").all_inner_texts()[:9] == [
+        "criada_em", "vendida_em", "gatilho", "par", "valor_compra", "valor_venda", "quantidade",
+        "pnl", "perfil",
+    ]  # fmt: skip
+    for row, order in zip(panel.locator("tbody tr.ant-table-row").all(), orders, strict=True):
+        created, sold, trigger, pair, bought, received, _, pnl, profile, *_ = (
+            text.strip() for text in row.locator("td").all_inner_texts()
+        )
+        assert created == str(order["created_at"])[:19].replace("T", " ")
+        assert (pair, profile) == (order["symbol"], order["profile"])
+        assert number_value(bought) == pytest.approx(float(order["entry_quote"]), abs=0.006)
+        if order["state"] == "closed":
+            assert sold == str(order["closed_at"])[:19].replace("T", " ")
+            assert trigger == order["exit_reason"]
+            assert number_value(received) == pytest.approx(float(order["exit_quote"]), abs=0.006)
+            assert number_value(pnl) == pytest.approx(float(order["pnl"]), abs=0.006)
+        else:
+            assert {sold, trigger, received, pnl} == {"n/a"}
+
+
 def _fixed_window(query: dict[str, Any]) -> bool:
     """A request of a panel with its own time range (the day's result: the last 24 h)."""
-    text = json.dumps(query["compositeQuery"])
-    return "clickhouse_sql" in text and "$start_timestamp_ms" not in text
+    return "toStartOfDay" in json.dumps(query["compositeQuery"])
 
 
 @pytest.mark.parametrize("relative", ["1h", "1w"])

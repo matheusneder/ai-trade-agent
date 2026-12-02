@@ -199,6 +199,9 @@ exactly.
   series up to 23:59:59, there is none before the day's first reading and that reading is
   zero; in the browser, the chart asks for the last 24 h and keeps its series on the last hour
   and the last week, while the other panels follow the selected range;
+- the latest orders (a ClickHouse SQL table over the agent's logs): the seed's orders with their
+  values on a 30-minute range, the open ones without a sale and the refused entry left out; with
+  the limit lowered to 3, the older open orders stay;
 - the time range selector (6 h, 1 day, 1 hour) re-queries with the new range and changes the
   numbers; the refresh button re-queries; sections collapse and expand; a panel opens in the
   full-size view and closes; a legend entry hides and shows its series; the legend search

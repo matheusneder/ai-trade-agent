@@ -21,12 +21,14 @@ RENDERERS = {
     "signoz/BarChartPanel": "bar-panel-renderer",
     "signoz/NumberPanel": "number-panel-value",
     "signoz/ListPanel": "list-panel-renderer",
+    "signoz/TablePanel": "table-panel-renderer",
 }
 # states a healthy panel never shows
 FAILURES = (
     "panel-error",
     "panel-no-query",
     "number-panel-no-data",
+    "panel-no-data",
     "error-empty-state",
     "no-results-empty-state",
 )

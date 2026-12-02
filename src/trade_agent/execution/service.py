@@ -30,6 +30,7 @@ from trade_agent.exchange.errors import (
 )
 from trade_agent.exchange.models import Order, OrderStatus
 from trade_agent.exchange.rules import SymbolRules
+from trade_agent.exchange.serialization import format_decimal
 from trade_agent.execution.gateway import ExecutionGateway, OrderOutcomeUnknownError
 from trade_agent.execution.ids import Leg, new_decision_id, order_ids, parse_client_id
 from trade_agent.execution.orders import (
@@ -60,6 +61,25 @@ log = structlog.get_logger(__name__)
 S = PositionState
 BIPS = Decimal(10_000)
 _SEND_FAILURES = (BinanceAPIError, BinanceConnectionError, TradingDisabledError)
+
+
+def _order_fields(position: Position) -> dict[str, str]:
+    """The order as it stands, for the logs: SigNoz has no access to the database, so its table
+    of the latest orders draws each row from the newest log of the position alone."""
+    times = {"created_at": position.created_at, "closed_at": position.closed_at}
+    amounts = {
+        "entry_quote": position.entry_quote,
+        "entry_price": position.entry_price,
+        "entry_qty": position.entry_qty,
+        "exit_quote": position.exit_quote,
+        "exit_price": position.exit_price,
+    }
+    return {
+        "profile": position.profile,
+        **({"exit_reason": position.exit_reason} if position.exit_reason else {}),
+        **{k: v.astimezone(UTC).isoformat(timespec="seconds") for k, v in times.items() if v},
+        **{k: format_decimal(v) for k, v in amounts.items() if v is not None},
+    }
 
 
 class RulesCache:
@@ -656,5 +676,11 @@ class PositionService:
             "decision": position.decision_id,
             **(payload or {}),
         }
-        log.info(kind, severity=severity.value, position_id=position.id, **data)
+        log.info(
+            kind,
+            severity=severity.value,
+            position_id=position.id,
+            **_order_fields(position),
+            **data,
+        )
         await self.store.record_event(kind, severity, data, position_id=position.id)
