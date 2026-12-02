@@ -106,14 +106,15 @@ HAVING count() > 0
 # and stop, the market sell): the same table as Grafana's "Últimas ordens", from the newest log of
 # each position, which carries the whole order (``PositionService``). The logs before that have no
 # ``created_at``. The trigger only counts once closed: a sell that failed leaves its
-# ``exit_reason`` on a position that went back to protected.
+# ``exit_reason`` on a position that went back to protected. The quantity stays text: SigNoz would
+# cut its decimals. The two ``mapContains`` let ClickHouse skip the other logs by their indexes.
 LATEST_ORDERS = """
 SELECT replaceOne(substring(log['created_at'], 1, 19), 'T', ' ') AS criada_em,
     replaceOne(substring(log['closed_at'], 1, 19), 'T', ' ') AS vendida_em,
     if(log['state'] = 'closed', log['exit_reason'], '') AS gatilho, log['symbol'] AS par,
     round(toFloat64OrNull(log['entry_quote']), 2) AS valor_compra,
     round(toFloat64OrNull(log['exit_quote']), 2) AS valor_venda,
-    toFloat64OrNull(log['entry_qty']) AS quantidade,
+    log['entry_qty'] AS quantidade,
     round(toFloat64OrNull(log['pnl']), 2) AS pnl, log['profile'] AS perfil,
     toFloat64OrNull(log['entry_price']) AS preco_compra,
     toFloat64OrNull(log['exit_price']) AS preco_venda
@@ -122,7 +123,8 @@ FROM (
     FROM (
         SELECT attributes_number['position_id'] AS id, argMax(attributes_string, timestamp) AS log
         FROM signoz_logs.distributed_logs_v2
-        WHERE mapContains(attributes_number, 'position_id')
+        WHERE resources_string['service.name'] = 'agent'
+            AND mapContains(attributes_number, 'position_id')
             AND mapContains(attributes_string, 'created_at')
         GROUP BY id
     )
@@ -572,7 +574,7 @@ def _operation() -> Json:
                             table(
                                 "Últimas ordens",
                                 sql(LATEST_ORDERS),
-                                decimals=4,  # the prices and quantities of the cheap assets
+                                decimals=4,  # the prices of the cheap assets
                                 description=LATEST_ORDERS_HELP,
                             ),
                             12,

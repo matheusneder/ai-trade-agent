@@ -211,9 +211,12 @@ async def test_partial_maker_entry(
 ) -> None:
     position = await _open(service, price="62500", mode=EntryMode.LIMIT_MAKER_GTC)
     fake.partially_fill(IDS0.entry_id, D("0.004"))
-    partial = await service.sync(position)
+    with capture_logs() as logs:
+        partial = await service.sync(position)
     assert partial.state is S.PARTIAL
     assert partial.entry_qty == D("0.004")
+    [log] = [log for log in logs if log["event"] == "position.partial_entry"]
+    assert (log["state"], log["entry_qty"]) == ("partial", "0.004")  # logged once updated
     assert (await service.sync(partial)).state is S.PARTIAL
     assert (await _kinds(store)).count("position.partial_entry") == 1
 

@@ -298,11 +298,12 @@ def test_latest_orders_show_the_seeded_orders(
         "pnl", "perfil",
     ]  # fmt: skip
     for row, order in zip(panel.locator("tbody tr.ant-table-row").all(), orders, strict=True):
-        created, sold, trigger, pair, bought, received, _, pnl, profile, *_ = (
+        created, sold, trigger, pair, bought, received, quantity, pnl, profile, *_ = (
             text.strip() for text in row.locator("td").all_inner_texts()
         )
         assert created == str(order["created_at"])[:19].replace("T", " ")
         assert (pair, profile) == (order["symbol"], order["profile"])
+        assert quantity == order["entry_qty"]  # every decimal
         assert number_value(bought) == pytest.approx(float(order["entry_quote"]), abs=0.006)
         if order["state"] == "closed":
             assert sold == str(order["closed_at"])[:19].replace("T", " ")

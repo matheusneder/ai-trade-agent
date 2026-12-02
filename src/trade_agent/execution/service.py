@@ -73,6 +73,7 @@ def _order_fields(position: Position) -> dict[str, str]:
         "entry_qty": position.entry_qty,
         "exit_quote": position.exit_quote,
         "exit_price": position.exit_price,
+        "pnl": position.realized_pnl,
     }
     return {
         "profile": position.profile,
@@ -250,11 +251,13 @@ class PositionService:
         if kind is VerdictKind.PROTECTED:
             return await self._on_protected(position, verdict)
         if kind is VerdictKind.PARTIAL:
-            if position.state is not S.PARTIAL:
-                await self._event("position.partial_entry", Severity.HIGH, position)
-            return await self.store.update_position(
+            was = position.state
+            position = await self.store.update_position(
                 position.id, state=S.PARTIAL, entry_qty=verdict.held_qty
             )
+            if was is not S.PARTIAL:
+                await self._event("position.partial_entry", Severity.HIGH, position)
+            return position
         if kind is VerdictKind.EXITING:
             await self._event("position.exit_in_progress", Severity.INFO, position)
             return position
@@ -676,11 +679,6 @@ class PositionService:
             "decision": position.decision_id,
             **(payload or {}),
         }
-        log.info(
-            kind,
-            severity=severity.value,
-            position_id=position.id,
-            **_order_fields(position),
-            **data,
-        )
+        fields = _order_fields(position) | data  # merged: a key in both is no TypeError
+        log.info(kind, severity=severity.value, position_id=position.id, **fields)
         await self.store.record_event(kind, severity, data, position_id=position.id)
