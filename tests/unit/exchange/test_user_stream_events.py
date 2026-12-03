@@ -52,6 +52,7 @@ def test_parse_execution_report() -> None:
     assert isinstance(event, ExecutionReport)
     assert event.client_order_id == "ta1-mod-abcdef-0-SL"
     assert event.status == "FILLED"
+    assert event.quantity == Decimal("0.00999")
     assert event.stop_price == Decimal("60480")
     assert event.cumulative_filled_qty == Decimal("0.00999")
     assert event.commission_asset == "USDT"
@@ -78,6 +79,52 @@ def test_parse_execution_report_without_client_order_id() -> None:
         event = parse_user_event(report)
         assert isinstance(event, ExecutionReport)
         assert event.client_order_id == ""
+
+
+def test_parse_demo_pending_leg_without_quantity() -> None:
+    """As Demo sends it for the take-profit and stop legs of an OPOCO, pending on the entry."""
+    event = parse_user_event(
+        {
+            "e": "executionReport",
+            "E": 1796265054815,
+            "s": "BTCUSDT",
+            "c": "ta1-tcpv15m-9a3de74b32-0-SL",
+            "S": "SELL",
+            "o": "STOP_LOSS",
+            "f": "GTC",
+            "p": "0.00000000",
+            "P": "59008.50000000",
+            "F": "0.00000000",
+            "g": 4873843,
+            "C": "",
+            "x": "NEW",
+            "X": "PENDING_NEW",
+            "r": "NONE",
+            "i": 88181687342,
+            "l": "0.00000000",
+            "z": "0.00000000",
+            "L": "0.00000000",
+            "n": "0",
+            "N": None,
+            "T": 1796265054815,
+            "t": -1,
+            "I": 177290892563,
+            "w": False,
+            "m": False,
+            "M": False,
+            "O": 1796265054815,
+            "Z": "0.00000000",
+            "Y": "0.00000000",
+            "Q": "0.00000000",
+            "V": "EXPIRE_MAKER",
+        }
+    )
+    assert isinstance(event, ExecutionReport)
+    assert event.quantity is None
+    assert event.client_order_id == "ta1-tcpv15m-9a3de74b32-0-SL"
+    assert event.status == "PENDING_NEW"
+    assert event.stop_price == Decimal("59008.5")
+    assert (event.order_id, event.order_list_id) == (88181687342, 4873843)
 
 
 def test_parse_list_status() -> None:
