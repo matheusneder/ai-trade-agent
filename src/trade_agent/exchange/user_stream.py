@@ -44,7 +44,8 @@ class ExecutionReport:
     side: str
     order_type: str
     time_in_force: str
-    quantity: Decimal
+    quantity: Decimal | None
+    """``None`` in Demo's ``PENDING_NEW`` reports, which come without it."""
     price: Decimal
     stop_price: Decimal
     order_list_id: int
@@ -124,7 +125,7 @@ def parse_user_event(event: Mapping[str, Any]) -> UserEvent:
             side=event["S"],
             order_type=event["o"],
             time_in_force=event["f"],
-            quantity=Decimal(event["q"]),
+            quantity=Decimal(event["q"]) if event.get("q") is not None else None,
             price=Decimal(event["p"]),
             stop_price=Decimal(event["P"]),
             order_list_id=int(event["g"]),

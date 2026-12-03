@@ -12,11 +12,13 @@ The position's state is always **derived from the exchange** (:func:`sync`), nev
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from weakref import WeakValueDictionary
 
 import structlog
 
@@ -133,7 +135,19 @@ class PositionService:
         self.rules = rules
         self.config = config or ServiceConfig()
         self._now = now
-        self._sync_locks: dict[int, asyncio.Lock] = {}
+        self._locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+
+    @asynccontextmanager
+    async def _locked(self, position: Position) -> AsyncIterator[Position]:
+        """Serializes what acts on a position, and yields it re-read once the lock is held.
+
+        The decision cycle, the user stream and the reconciler may reach the same position at
+        once, and each would otherwise act on a stale state (e.g. both recording
+        ``position.closed``). A lock lives while someone holds or awaits it.
+        """
+        lock = self._locks.setdefault(position.id, asyncio.Lock())
+        async with lock:
+            yield await self.store.get_position(position.id)
 
     # ================================================================== open
     @tracing.traced("execution", "position.open")
@@ -187,21 +201,11 @@ class PositionService:
     # ================================================================== sync
     @tracing.traced("execution", "position.sync")
     async def sync(self, position: Position) -> Position:
-        """Derives the position's state from the exchange and acts if needed.
-
-        Serialized per position: the open flow and the user stream / reconciler may sync the
-        same position at once, and each would otherwise act on a stale state (e.g. both
-        recording ``position.protected``). The state is re-read once the lock is held.
-        """
+        """Derives the position's state from the exchange and acts if needed."""
         if position.state.is_terminal:  # a terminal state is never left
             return position
-        lock = self._sync_locks.setdefault(position.id, asyncio.Lock())
-        async with lock:
-            position = await self.store.get_position(position.id)
-            result = await self._sync_locked(position)
-        if result.state.is_terminal and not lock.locked():
-            self._sync_locks.pop(position.id, None)
-        return result
+        async with self._locked(position) as current:
+            return await self._sync_locked(current)
 
     async def _sync_locked(self, position: Position) -> Position:
         tracing.annotate(symbol=position.symbol, position=position.id, state=position.state)
@@ -532,6 +536,12 @@ class PositionService:
     ) -> Position:
         """Cancels the protection and sells at market."""
         tracing.annotate(symbol=position.symbol, position=position.id, reason=reason)
+        async with self._locked(position) as current:
+            return await self._close_locked(current, reason)
+
+    async def _close_locked(self, position: Position, reason: ExitReason) -> Position:
+        if position.state.is_terminal:  # closed by its protection while waiting for the lock
+            return position
         rules = await self.rules.get(position.symbol)
         bid = (await self.api.book_ticker(position.symbol)).bid_price
         free = (await self.api.account()).balance(position.base_asset).total
@@ -578,6 +588,12 @@ class PositionService:
     async def adjust_protection(self, position: Position, protection: Protection) -> Position:
         """Swaps the position's OCO (e.g. stop at *break-even*)."""
         tracing.annotate(symbol=position.symbol, position=position.id)
+        async with self._locked(position) as current:
+            return await self._adjust_locked(current, protection)
+
+    async def _adjust_locked(self, position: Position, protection: Protection) -> Position:
+        if position.state.is_terminal:  # closed while waiting for the lock: nothing to protect
+            return position
         if position.state is not S.PROTECTED or position.protected_qty is None:
             raise ValueError(f"posição {position.id} não está protegida ({position.state})")
         rules = await self.rules.get(position.symbol)

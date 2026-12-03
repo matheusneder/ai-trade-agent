@@ -14,6 +14,7 @@ from structlog.testing import capture_logs
 from tests.support.clients import fake_api
 from tests.support.fake_binance import FakeBinance, Fault
 from trade_agent.exchange.api import BinanceSpotApi
+from trade_agent.exchange.models import Trade
 from trade_agent.exchange.rules import OrderValidationError
 from trade_agent.execution.gateway import ExecutionGateway
 from trade_agent.execution.ids import order_ids
@@ -558,6 +559,16 @@ async def test_adjust_when_protection_already_executed(
     assert closed.exit_reason == ExitReason.STOP_LOSS
 
 
+async def test_adjust_of_a_position_already_closed_changes_nothing(
+    service: PositionService, fake: FakeBinance, store: Store
+) -> None:
+    position = await _open(service)
+    fake.set_price("BTCUSDT", D("60500"))
+    closed = await service.sync(position)  # the stop, after the break-even check read the position
+    assert await service.adjust_protection(position, BREAK_EVEN) == closed
+    assert (await _kinds(store)).count("position.closed") == 1
+
+
 async def test_adjust_unknown_outcome_is_adopted(
     service: PositionService, fake: FakeBinance
 ) -> None:
@@ -613,6 +624,49 @@ async def test_close_position_sells_and_records_pnl(
     assert closed.exit_reason == ExitReason.MANUAL
     assert closed.exit_price == D("64000")
     assert fake.open_lists() == []
+
+
+@pytest.mark.parametrize("path", ["decision", "break_even_failsafe"])
+async def test_exit_synced_by_the_user_stream_meanwhile_is_recorded_once(
+    service: PositionService,
+    fake: FakeBinance,
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    """The stream reports the sell while the path that sent it is still recording the exit."""
+    position = await _open(service)
+    fake.set_price("BTCUSDT", D("64500"))
+    my_trades = service.api.my_trades
+    syncs: list[asyncio.Task[Position]] = []
+
+    async def reported_meanwhile(symbol: str, *, order_id: int) -> list[Trade]:
+        if not syncs:
+            syncs.append(asyncio.ensure_future(service.sync(position)))
+        return await my_trades(symbol, order_id=order_id)
+
+    monkeypatch.setattr(service.api, "my_trades", reported_meanwhile)
+    with capture_logs() as logs:
+        if path == "decision":
+            closed = await service.close_position(position)
+        else:
+            fake.inject(Fault("POST", "/api/v3/orderList/oco", "reject", code=-2010))
+            closed = await service.adjust_protection(position, BREAK_EVEN)
+        synced = await syncs[0]
+    assert closed.state is synced.state is S.CLOSED
+    assert synced.realized_pnl == closed.realized_pnl
+    assert (await _kinds(store)).count("position.closed") == 1
+    assert [log["event"] for log in logs].count("position.closed") == 1
+
+
+async def test_close_of_a_position_already_closed_changes_nothing(
+    service: PositionService, fake: FakeBinance, store: Store
+) -> None:
+    position = await _open(service)
+    fake.set_price("BTCUSDT", D("60500"))
+    closed = await service.sync(position)  # the stop, after the decision cycle read the position
+    assert await service.close_position(position) == closed
+    assert (await _kinds(store)).count("position.closed") == 1
 
 
 async def test_close_when_protection_already_executed(
