@@ -230,13 +230,13 @@ While the source is down the profile opens nothing, and nothing else is affected
 
 `copy_trade_15m` (D-054; `temp_cp_trade_validation` until D-060) and `temp_cp_trade_high_risk_validation` (D-056) were made to run the flow: they follow the traders that trade most often, whatever their results, and buy on one of them. The second has no trend check, no extension check, a 10% stop cap and no pause of its own, so it buys in a local downtrend too: its results say nothing about the strategy. Its closed positions are left out of the global streak (`risk.global_streak: false`), so its losing trades do not pause every profile (`max_consecutive_losses`, §2.3); the other global stops still apply to it. It is off since D-060.
 
-The flow works, and since D-061 `copy_trade_15m` is an experiment with an end. Count its trades from that deploy, because the earlier ones are what suggested the gain:
+The flow works, and since D-061 `copy_trade_15m` is an experiment with an end. Count its trades from that deploy (2026-12-02 22:01:21 UTC), because the earlier ones are what suggested the gain:
 
 ```sql
 SELECT count(realized_pnl) AS trades, round(avg(realized_pnl / entry_quote) * 100, 2) AS mean_net_pct,
        round(sum(realized_pnl), 2) AS pnl
 FROM positions
-WHERE profile = 'tcpv15m' AND state = 'closed' AND created_at >= '<deploy of D-061>';
+WHERE profile = 'tcpv15m' AND state = 'closed' AND created_at >= '2026-12-02 22:01:21+00';
 ```
 
 Turn it off (`enabled: false`, give its 0.20 to other profiles and restart the agent) if `mean_net_pct` is below 0 after 60 trades, or below 0.25 after 115. `realized_pnl` is after every fee, the ones paid in BNB included. The query counts from `created_at` because `opened_at` is only written when the position gets its protection: a position closed without one would be left out. At the pace of late November (19 trades in 13 days) that is about six and eleven weeks.
@@ -295,7 +295,7 @@ Scope: `global` (default) or the profile name. Only the configured `TA_TELEGRAM_
   - **The 20% activation against the 13% (D-061):** `swing_trend` and `momentum_alpha` go back to 13% if, once 15 trades have passed +13%, the replay at 20% made less than the one at 13%. Copy `config/profiles.yaml` to `var/profiles-13.yaml`, put both `activation_pct: 20.0` back at `13.0` in the copy and replay the same tape with each file:
 
     ```
-    uv run python -m scripts.tape_export --since <deploy of D-061> --until <now> --profiles swing_trend momentum_alpha --output var/tape-activation.jsonl
+    uv run python -m scripts.tape_export --since 2026-12-02T22:01:21Z --until <now> --profiles swing_trend momentum_alpha --output var/tape-activation.jsonl
     uv run python -m lab.paper var/tape-activation.jsonl --slippage-bps 5 > var/activation-20.json
     uv run python -m lab.paper var/tape-activation.jsonl --slippage-bps 5 --profiles var/profiles-13.yaml > var/activation-13.json
     ```
