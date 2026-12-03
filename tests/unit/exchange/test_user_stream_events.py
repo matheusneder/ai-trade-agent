@@ -127,6 +127,12 @@ def test_parse_demo_pending_leg_without_quantity() -> None:
     assert (event.order_id, event.order_list_id) == (88181687342, 4873843)
 
 
+def test_parse_execution_report_with_a_null_quantity() -> None:
+    event = parse_user_event({**EXECUTION_REPORT, "q": None})
+    assert isinstance(event, ExecutionReport)
+    assert event.quantity is None
+
+
 def test_parse_list_status() -> None:
     event = parse_user_event(
         {

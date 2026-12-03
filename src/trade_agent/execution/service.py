@@ -592,6 +592,8 @@ class PositionService:
             return await self._adjust_locked(current, protection)
 
     async def _adjust_locked(self, position: Position, protection: Protection) -> Position:
+        if position.state.is_terminal:  # closed while waiting for the lock: nothing to protect
+            return position
         if position.state is not S.PROTECTED or position.protected_qty is None:
             raise ValueError(f"posição {position.id} não está protegida ({position.state})")
         rules = await self.rules.get(position.symbol)

@@ -125,7 +125,7 @@ def parse_user_event(event: Mapping[str, Any]) -> UserEvent:
             side=event["S"],
             order_type=event["o"],
             time_in_force=event["f"],
-            quantity=Decimal(event["q"]) if "q" in event else None,
+            quantity=Decimal(event["q"]) if event.get("q") is not None else None,
             price=Decimal(event["p"]),
             stop_price=Decimal(event["P"]),
             order_list_id=int(event["g"]),

@@ -559,6 +559,16 @@ async def test_adjust_when_protection_already_executed(
     assert closed.exit_reason == ExitReason.STOP_LOSS
 
 
+async def test_adjust_of_a_position_already_closed_changes_nothing(
+    service: PositionService, fake: FakeBinance, store: Store
+) -> None:
+    position = await _open(service)
+    fake.set_price("BTCUSDT", D("60500"))
+    closed = await service.sync(position)  # the stop, after the break-even check read the position
+    assert await service.adjust_protection(position, BREAK_EVEN) == closed
+    assert (await _kinds(store)).count("position.closed") == 1
+
+
 async def test_adjust_unknown_outcome_is_adopted(
     service: PositionService, fake: FakeBinance
 ) -> None:
