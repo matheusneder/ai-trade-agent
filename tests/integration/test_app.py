@@ -175,7 +175,7 @@ async def test_run_agent_starts_recovers_and_stops(postgres_url: str, db: Databa
         )
         store = Store(db)
         for _ in range(200):
-            recorded = await Store(db).get_checkpoint("risk.equity")
+            recorded = await store.get_checkpoint("risk.equity")
             if recorded is not None and offline:
                 break
             await asyncio.sleep(0.05)

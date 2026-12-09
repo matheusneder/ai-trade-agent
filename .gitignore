@@ -23,7 +23,7 @@ dist/
 htmlcov/
 coverage.xml
 
-# Local run artifacts (spike, logs)
+# Local run artifacts (logs, reports)
 var/
 
 # IDEs / OS

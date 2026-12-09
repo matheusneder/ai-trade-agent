@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from tests.support.claude import NOW, FakeClaude, research_config
 from trade_agent.research.analyst import MarketAnalyst
@@ -180,13 +181,10 @@ def test_repository_cases_are_valid() -> None:
 def test_repository_cases_cover_the_approval_mode() -> None:
     """D-059: every candidate that waits for approval has a verdict expected of it, in both
     directions, and a wrong approval is a critical failure."""
-    waiting = {
-        (case.id, c.asset)
-        for case in load_cases(CASES_FILE)
-        for c in case.candidates
-        if c.needs_approval
-    }
     cases = {case.id: case for case in load_cases(CASES_FILE)}
+    waiting = {
+        (i, c.asset) for i, case in cases.items() for c in case.candidates if c.needs_approval
+    }
     approved = {(i, a) for i, case in cases.items() for a in case.expect.approved}
     refused = {(i, a) for i, case in cases.items() for a in case.expect.refused}
     assert approved and len(refused) >= 3
@@ -203,7 +201,7 @@ def test_duplicate_case_ids_are_rejected(tmp_path: Path) -> None:
         "candidates": [], "news": [], "expect": {},
     }  # fmt: skip
     path = tmp_path / "cases.yaml"
-    path.write_text(__import__("yaml").safe_dump({"cases": [case, case]}), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"cases": [case, case]}), encoding="utf-8")
     with pytest.raises(ValueError, match="repetidos"):
         load_cases(path)
 

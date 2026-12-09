@@ -70,13 +70,9 @@ class RateLimitUsage:
     """Limit usage reported by Binance in the last response."""
 
     used_weight_1m: int | None = None
-    order_count_10s: int | None = None
-    order_count_1d: int | None = None
 
     def update(self, headers: httpx.Headers) -> None:
         self.used_weight_1m = _int_header(headers, "x-mbx-used-weight-1m", self.used_weight_1m)
-        self.order_count_10s = _int_header(headers, "x-mbx-order-count-10s", self.order_count_10s)
-        self.order_count_1d = _int_header(headers, "x-mbx-order-count-1d", self.order_count_1d)
 
 
 class CallHealth:
@@ -283,15 +279,14 @@ class BinanceRestClient:
         started = time.monotonic()
         try:
             response = await self._http.request(method, url, headers=headers)
-        except _NOT_SENT_ERRORS as exc:
-            self.health.record(ok=False)
-            span.set_attribute("error.type", type(exc).__name__)
-            log.debug("rest.request_failed", method=method, path=path, error=type(exc).__name__)
-            raise BinanceConnectionError(f"falha de conexão em {method} {path}: {exc!r}") from exc
         except httpx.TransportError as exc:
             self.health.record(ok=False)
             span.set_attribute("error.type", type(exc).__name__)
             log.debug("rest.request_failed", method=method, path=path, error=type(exc).__name__)
+            if isinstance(exc, _NOT_SENT_ERRORS):
+                raise BinanceConnectionError(
+                    f"falha de conexão em {method} {path}: {exc!r}"
+                ) from exc
             raise BinanceUnknownStatusError(
                 f"resultado desconhecido em {method} {path}: {exc!r}"
             ) from exc

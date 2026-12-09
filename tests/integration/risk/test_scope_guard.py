@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from tests.support.risk import CONDITIONS, NOW, closed_position, snapshot
+from tests.support.risk import CONDITIONS, NOW, Clock, closed_position, snapshot
 from trade_agent.app import scope_specs
 from trade_agent.persistence.store import Severity, Store
 from trade_agent.risk.guard import RiskGuard, RiskSnapshot, ScopeSpec
@@ -36,14 +36,6 @@ LIMITS = ScopeLimits(
 )
 CODE = "ppb"
 REPOSITORY = Path(__file__).parents[3] / "config" / "profiles.yaml"
-
-
-class Clock:
-    def __init__(self, now: datetime) -> None:
-        self.now = now
-
-    def __call__(self) -> datetime:
-        return self.now
 
 
 def _guard(

@@ -22,8 +22,6 @@ default ``lab/freqtrade/user_data/data/binance``); they are skipped without them
 
 import gzip
 import json
-import os
-import re
 import shutil
 import subprocess
 import zipfile
@@ -35,11 +33,10 @@ from typing import Any
 import pytest
 from lab import walk_forward as wf
 
+from tests.support.lab import LAB, ROOT, data_dir, docker, pinned_image, require_image
 from trade_agent.risk.conditions import load_stop_conditions
 from trade_agent.strategy.profiles import load_strategy_config
 
-ROOT = Path(__file__).resolve().parents[3]
-LAB = ROOT / "lab" / "freqtrade"
 SHORT_HISTORY = ("INJ/USDT", "CFX/USDT", "RLC/USDT", "AXS/USDT", "OGN/USDT", "API3/USDT")
 PAIRS = ("BTC/USDT", "ETH/USDT", *SHORT_HISTORY)
 START, END = "20230101", "20230401"
@@ -47,41 +44,16 @@ CUT = datetime(2023, 2, 1, tzinfo=UTC)
 CUT_MS = int(CUT.timestamp() * 1000)
 
 
-def _image() -> str:
-    match = re.search(r"image:\s*(\S+)", (LAB / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert match is not None
-    return match.group(1)
-
-
-def _data_dir() -> Path:
-    return Path(os.environ.get("LAB_DATA_DIR", LAB / "user_data" / "data" / "binance"))
-
-
 def _files(pair: str) -> list[str]:
     base = pair.replace("/", "_")
     return [f"{base}-4h.json.gz", f"{base}-5m.json.gz"]
 
 
-def _docker() -> str:
-    docker = shutil.which("docker")
-    if docker is None:
-        pytest.skip("Docker is not available")
-    return docker
-
-
-def _require_image() -> None:
-    image = subprocess.run(  # noqa: S603 - fixed arguments, the image comes from the repository
-        [_docker(), "image", "inspect", _image()], capture_output=True, check=False
-    )
-    if image.returncode != 0:
-        pytest.skip("the pinned Freqtrade image is not pulled")
-
-
 def _require_environment() -> None:
-    _require_image()
-    missing = [f for p in PAIRS for f in _files(p) if not (_data_dir() / f).exists()]
+    require_image()
+    missing = [f for p in PAIRS for f in _files(p) if not (data_dir() / f).exists()]
     if missing:
-        pytest.skip(f"lab candles missing in {_data_dir()}: {missing[:3]}")
+        pytest.skip(f"lab candles missing in {data_dir()}: {missing[:3]}")
 
 
 def _user_data(root: Path, *, rewrite_future: bool) -> Path:
@@ -94,7 +66,7 @@ def _user_data(root: Path, *, rewrite_future: bool) -> Path:
     shutil.copy2(strategy_file, user_data / "strategies")
     for pair in PAIRS:
         for name in _files(pair):
-            shutil.copy2(_data_dir() / name, data / name)
+            shutil.copy2(data_dir() / name, data / name)
         if rewrite_future and pair in SHORT_HISTORY:
             path = data / _files(pair)[0]
             candles = json.loads(gzip.decompress(path.read_bytes()))
@@ -136,11 +108,11 @@ def _write_manifest(strategies: Path) -> None:
 def _trades(user_data: Path) -> list[dict[str, Any]]:
     subprocess.run(  # noqa: S603 - fixed arguments, the paths are the test's own
         [
-            _docker(), "run", "--rm",
+            docker(), "run", "--rm",
             "-v", f"{user_data.as_posix()}:/freqtrade/user_data",
             "-v", f"{(ROOT / 'src').as_posix()}:/opt/trade_agent_src:ro",
             "-e", "PYTHONPATH=/opt/trade_agent_src",
-            "-w", "/freqtrade", _image(),
+            "-w", "/freqtrade", pinned_image(),
             "backtesting", "--config", "user_data/config.json", "--strategy", wf.STRATEGY,
             "--timerange", f"{START}-{END}", "--timeframe-detail", "5m", "--export", "trades",
             "--backtest-directory", "user_data/backtest_results", "--cache", "none",
@@ -285,17 +257,17 @@ print(json.dumps([run(100.4, 99.6), run(110.0, 90.0)]))
 
 def _callbacks(tmp_path: Path, script: str) -> Any:
     """Runs ``script`` in the pinned image with the strategy and returns its last JSON line."""
-    _require_image()
+    require_image()
     strategies = tmp_path / "strategies"
     strategies.mkdir()
     shutil.copy2(LAB / "user_data" / "strategies" / "trade_agent_strategy.py", strategies)
     _write_manifest(strategies)
     result = subprocess.run(  # noqa: S603 - fixed arguments, the paths are the test's own
         [
-            _docker(), "run", "--rm", "--entrypoint", "python",
+            docker(), "run", "--rm", "--entrypoint", "python",
             "-v", f"{strategies.as_posix()}:/freqtrade/user_data/strategies:ro",
             "-v", f"{(ROOT / 'src').as_posix()}:/opt/trade_agent_src:ro",
-            "-e", "PYTHONPATH=/opt/trade_agent_src", _image(), "-c", script,
+            "-e", "PYTHONPATH=/opt/trade_agent_src", pinned_image(), "-c", script,
         ],
         check=True,
         capture_output=True,

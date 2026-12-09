@@ -136,9 +136,6 @@ class Stack:
     def down(self) -> None:
         self.compose("down", "-v", "--remove-orphans", "--timeout", "5", timeout=300)
 
-    def running(self) -> bool:
-        return bool(self.compose("ps", "-q", check=False).strip())
-
     def metric_samples(self, start_ms: int, end_ms: int) -> int:
         """Metric samples stored in ClickHouse between the two instants, for the seed's metrics
         (``trade_agent.*`` and ``container.*``). The API has no exact sample count: its metric

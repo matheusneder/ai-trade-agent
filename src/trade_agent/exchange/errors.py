@@ -13,6 +13,7 @@ from typing import Any
 # Codes where Binance explicitly says the execution status is unknown.
 UNKNOWN_STATUS_CODES = frozenset({-1006, -1007})
 INVALID_TIMESTAMP_CODE = -1021
+UNKNOWN_ORDER_CANCEL_CODE = -2011
 NO_SUCH_ORDER_CODE = -2013
 
 

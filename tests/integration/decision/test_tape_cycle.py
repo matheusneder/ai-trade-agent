@@ -16,17 +16,19 @@ from scripts import tape_export
 from sqlalchemy import func, select
 from structlog.testing import capture_logs
 
-from tests.integration.decision import test_local_engine
-from tests.integration.decision.test_engine import (
-    Clock,
-    _engine,
-    _research,
-    _setup_market,
-    _strategy,
-    _twin_profiles,
-)
 from tests.support.candles import pair_pullback
 from tests.support.claude import FakeClaude
+from tests.support.engine import (
+    Clock,
+    decision_engine,
+    falling_btc,
+    local_strategy,
+    pair_klines,
+    research_service,
+    setup_market,
+    strategy_config,
+    twin_profiles,
+)
 from tests.support.fake_binance import FakeBinance, Fault
 from tests.support.risk import CONDITIONS, POLICY
 from trade_agent.decision import engine as engine_module
@@ -100,11 +102,11 @@ async def test_a_cycle_records_what_the_planner_received_per_enabled_profile(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     tape = _tape(api, store, clock)
-    engine, _ = _engine(
-        api, service, store, strategy=_twin_profiles(), clock=clock, dry_run=True, tape=tape
+    engine, _ = decision_engine(
+        api, service, store, strategy=twin_profiles(), clock=clock, dry_run=True, tape=tape
     )
     reading = MarketReading(D("0.5"), {"SOL": MarketOpinion(D("-0.9"), D("0.9"), veto=True)})
     monkeypatch.setattr(engine, "_reading", AsyncMock(return_value=(reading, "ok")))
@@ -131,15 +133,15 @@ async def test_a_pair_local_cycle_round_trips_its_signal_fields(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
-    fake.candles[("SOLUSDT", "4h")] = test_local_engine._sol(pair_pullback())
-    test_local_engine._falling_btc(fake)
+    setup_market(fake)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_pullback())
+    falling_btc(fake)
     clock = Clock()
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api,
         service,
         store,
-        strategy=test_local_engine._strategy(),
+        strategy=local_strategy(),
         dry_run=True,
         clock=clock,
         tape=_tape(api, store, clock),
@@ -165,9 +167,9 @@ async def test_a_blocked_cycle_is_recorded_without_any_entry(
     action: str,
     stored: str,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
-    engine, guard = _engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
+    engine, guard = decision_engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
     await getattr(guard, action)(GLOBAL)
     report = await engine.run_profile("conservador")
     assert report.opened == () and report.setups == 1
@@ -182,12 +184,12 @@ async def test_a_blocked_cycle_is_recorded_without_any_entry(
 async def test_the_quote_tape_follows_the_watch_list_and_its_retention(
     db: Database, api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     start = clock.now
     tape = _tape(api, store, clock)
     assert await tape.record_quotes() == 0  # nothing to watch yet
-    engine, _ = _engine(api, service, store, clock=clock, dry_run=True, tape=tape)
+    engine, _ = decision_engine(api, service, store, clock=clock, dry_run=True, tape=tape)
     await engine.run_profile("conservador")  # SOLUSDT's setup; BTC and ETH have none
     held = EntryOrder("BTCUSDT", D("0.001"), D(50000), EntryMode.LIMIT_MAKER_GTC)
     await service.open_position(profile="con", entry=held, policy=POLICY)
@@ -210,10 +212,10 @@ async def test_the_quote_tape_follows_the_watch_list_and_its_retention(
 async def test_a_restart_rebuilds_the_watch_list_from_the_tape(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     before = _tape(api, store, clock)
-    engine, _ = _engine(api, service, store, clock=clock, dry_run=True, tape=before)
+    engine, _ = decision_engine(api, service, store, clock=clock, dry_run=True, tape=before)
     await engine.run_profile("conservador")
     clock.now += WINDOW - timedelta(minutes=1)
     assert await _tape(api, store, clock).record_quotes() == 1  # a new process
@@ -229,9 +231,9 @@ async def test_a_failing_decision_record_does_not_cost_the_cycle(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
-    engine, _ = _engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
+    engine, _ = decision_engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
     monkeypatch.setattr(store, "add_tape_decision", AsyncMock(side_effect=OSError("db down")))
     with capture_logs() as logs:
         report = await engine.run_profile("conservador")
@@ -249,7 +251,7 @@ async def test_a_failing_quote_tick_does_not_reach_the_runtime(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     tape = _tape(api, store, Clock())
     monkeypatch.setattr(store, "tape_setup_symbols", AsyncMock(side_effect=OSError("db down")))
     with capture_logs() as logs:
@@ -263,9 +265,9 @@ async def test_failing_books_while_paused_do_not_cost_the_cycle(
 ) -> None:
     """Without the tape a paused cycle reads no book: its failure cannot end what never needed
     them."""
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
-    engine, guard = _engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
+    engine, guard = decision_engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
     await guard.pause(GLOBAL)
     await engine._universe.get()  # the universe reads the books too: built before the fault
     fake.inject(Fault("GET", BOOKS, "reject", code=-1003, message="Too many requests."))
@@ -281,9 +283,9 @@ async def test_failing_books_with_entries_allowed_still_fail_the_cycle(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
     """Unchanged: without a price there is no purchase, and the runtime records the failure."""
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
-    engine, _ = _engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
+    engine, _ = decision_engine(api, service, store, clock=clock, tape=_tape(api, store, clock))
     await engine._universe.get()
     fake.inject(Fault("GET", BOOKS, "reject", code=-1003, message="Too many requests."))
     with pytest.raises(BinanceError):
@@ -303,20 +305,20 @@ async def test_the_exported_tape_replays_the_veto_and_the_stop(
 ) -> None:
     """A vetoed setup: the pure-TA account buys it and the TA + LLM one does not; a later quote
     below the stop closes it (like ``test_independent_accounts_veto_and_gap_costs``)."""
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     start = clock.now
     tape = _tape(api, store, clock)
-    strategy = _strategy()
+    strategy = strategy_config()
     claude = FakeClaude()
     claude.reply_json(VETO_VIEW)
     async with httpx.AsyncClient() as http:
-        engine, _ = _engine(
+        engine, _ = decision_engine(
             api,
             service,
             store,
             strategy=strategy,
-            research=_research(db, http, claude),
+            research=research_service(db, http, claude),
             clock=clock,
             tape=tape,
         )
@@ -374,8 +376,8 @@ async def test_the_exported_tape_replays_the_veto_and_the_stop(
 async def test_with_the_tape_off_nothing_is_written_and_no_request_is_added(
     db: Database, api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    engine, guard = _engine(api, service, store, dry_run=True)  # the setting off: no tape
+    setup_market(fake)
+    engine, guard = decision_engine(api, service, store, dry_run=True)  # the setting off: no tape
     await engine._universe.get()
     universe_only = _all_books_calls(fake)
     await guard.pause(GLOBAL)
@@ -391,10 +393,10 @@ async def test_with_the_tape_off_nothing_is_written_and_no_request_is_added(
 async def test_the_tape_adds_no_request_to_a_cycle_and_one_per_quote_tick(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     tape = _tape(api, store, clock)
-    engine, guard = _engine(api, service, store, clock=clock, dry_run=True, tape=tape)
+    engine, guard = decision_engine(api, service, store, clock=clock, dry_run=True, tape=tape)
     await engine._universe.get()
     calls = _all_books_calls(fake)
     await engine.run_profile("conservador")

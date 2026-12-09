@@ -7,21 +7,21 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-import pandas as pd
 import pytest
 from structlog.testing import capture_logs
 
-from tests.integration.decision.test_engine import (
+from tests.support.candles import START_MS, ohlcv, pair_breakout, pair_pullback
+from tests.support.engine import (
     FOUR_HOURS,
     Clock,
-    _candles,
-    _engine,
-    _setup_market,
-    _strategy_data,
+    decision_engine,
+    falling_btc,
+    klines_4h,
+    local_strategy,
+    pair_klines,
+    setup_market,
 )
-from tests.support.candles import START_MS, ohlcv, pair_breakout, pair_pullback, raw_klines
 from tests.support.fake_binance import FakeBinance, Fault
-from tests.support.local_profiles import LOCAL_PULLBACK, merge
 from tests.support.risk import closed_position, snapshot
 from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.exchange.errors import BinanceError
@@ -39,12 +39,10 @@ from trade_agent.risk.guard import ScopeSpec
 from trade_agent.risk.scope import REENTRY
 from trade_agent.signals import Family
 from trade_agent.signals.local import TECHNICAL_EXITS
-from trade_agent.strategy.profiles import StrategyConfig
 
 D = Decimal
 ALIGNED = START_MS - START_MS % FOUR_HOURS
 """Binance's 4h candles open on multiples of 4 hours."""
-LOCAL_4H = {"timeframe": "4h", "tiers": {"core": 0.7, "large": 0.7, "mid": 0.7, "small": 0.0}}
 POLICY = ProtectionPolicy(
     take_profit_mode=TakeProfitMode.LIMIT,
     take_profit_pct=D(5),
@@ -53,34 +51,13 @@ POLICY = ProtectionPolicy(
 )
 
 
-def _strategy(**local: Any) -> StrategyConfig:
-    data = _strategy_data()
-    data["profiles"]["local"] = merge(LOCAL_PULLBACK, merge(LOCAL_4H, local))
-    return StrategyConfig.model_validate(data)
-
-
-def _sol(frame: pd.DataFrame, start_ms: int = START_MS) -> list[list[Any]]:
-    return raw_klines(
-        ohlcv(
-            frame["close"].tolist(),
-            volumes=frame["volume"].tolist(),
-            interval_ms=FOUR_HOURS,
-            start_ms=start_ms,
-        )
-    )
-
-
-def _falling_btc(fake: FakeBinance) -> None:
-    fake.candles[("BTCUSDT", "4h")] = _candles([100 * math.exp(-0.004 * i) for i in range(320)])
-
-
 async def test_a_local_profile_buys_with_btc_below_its_ema_200(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake, sol=pair_pullback()["close"].tolist())
-    fake.candles[("SOLUSDT", "4h")] = _sol(pair_pullback())
-    _falling_btc(fake)
-    engine, _ = _engine(api, service, store, strategy=_strategy(), dry_run=True)
+    setup_market(fake, sol=pair_pullback()["close"].tolist())
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_pullback())
+    falling_btc(fake)
+    engine, _ = decision_engine(api, service, store, strategy=local_strategy(), dry_run=True)
     legacy = await engine.run_profile("conservador")
     assert legacy.regime is not None and legacy.regime["up"] is False
     assert (legacy.opened, legacy.family, legacy.regime_filter) == ((), "legacy", True)
@@ -109,9 +86,9 @@ async def test_a_local_profile_goes_on_without_the_benchmark(
 ) -> None:
     """The benchmark's candles fail: the legacy cycle fails with them, the local one only
     loses the regime telemetry (D-044, spec §2)."""
-    _setup_market(fake)
-    fake.candles[("SOLUSDT", "4h")] = _sol(pair_pullback())
-    engine, _ = _engine(api, service, store, strategy=_strategy(), dry_run=True)
+    setup_market(fake)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_pullback())
+    engine, _ = decision_engine(api, service, store, strategy=local_strategy(), dry_run=True)
     await engine._universe.get()  # its daily candles come first: built before the faults
     fake.inject(Fault("GET", "/api/v3/klines", "reject", code=-1003, message="Too many requests."))
     with pytest.raises(BinanceError):
@@ -129,14 +106,14 @@ async def test_a_stop_on_its_pair_holds_back_the_local_profiles_entry(
 ) -> None:
     """The profile's budget (D-044) reaches the engine's pre-trade check: no entry on a pair
     for three candles after a stop on it."""
-    _setup_market(fake)
-    fake.candles[("SOLUSDT", "4h")] = _sol(pair_pullback())
-    strategy = _strategy()
+    setup_market(fake)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_pullback())
+    strategy = local_strategy()
     profile = strategy.profiles["local"]
     assert profile.risk is not None
     limits = profile.risk.limits(strategy.profile_capital("local"), timedelta(hours=4))
     clock = Clock()
-    engine, guard = _engine(
+    engine, guard = decision_engine(
         api,
         service,
         store,
@@ -165,10 +142,10 @@ async def test_local_signals_do_not_change_with_the_benchmark(
 ) -> None:
     """BTC rising, falling or crashed: the local profile reads the same signals; the legacy
     one does not (its setups wait for the regime and its score has the relative strength)."""
-    _setup_market(fake)
-    fake.candles[("SOLUSDT", "4h")] = _sol(pair_pullback())
-    strategy = _strategy()
-    engine, _ = _engine(api, service, store, strategy=strategy, dry_run=True)
+    setup_market(fake)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_pullback())
+    strategy = local_strategy()
+    engine, _ = decision_engine(api, service, store, strategy=strategy, dry_run=True)
     universe = await engine._universe.get()
     now = api.rest.now_ms()
     readings: dict[str, Any] = {}
@@ -177,7 +154,7 @@ async def test_local_signals_do_not_change_with_the_benchmark(
         "down": [100 * math.exp(-0.004 * i) for i in range(320)],
         "crash": [100.0] * 300 + [10.0] * 20,
     }.items():
-        fake.candles[("BTCUSDT", "4h")] = _candles(closes)
+        fake.candles[("BTCUSDT", "4h")] = klines_4h(closes)
         engine._candles = type(engine._candles)(api)  # no cached candles between readings
         local = strategy.profiles["local"]
         members = [m for m in universe.members if local.tier_limit(m.tier) > 0]
@@ -208,14 +185,14 @@ async def test_a_pullback_position_exits_on_its_technical_rule_outside_the_unive
 ) -> None:
     """Two closes below the EMA 20 with a low RSI close the position, even with its pair out
     of the profile's tiers: a held pair is always read."""
-    _setup_market(fake)
+    setup_market(fake)
     base = pair_pullback()
     falling = [*base["close"], *(base["close"].iloc[-1] * 0.96**k for k in range(1, 4))]
-    fake.candles[("SOLUSDT", "4h")] = _sol(ohlcv(falling))
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(ohlcv(falling))
     clock = Clock()
     position_id = await _open(service, store, clock.now - timedelta(hours=8))
-    strategy = _strategy(tiers={"core": 0.7, "large": 0.0, "mid": 0.7, "small": 0.0})
-    engine, _ = _engine(api, service, store, strategy=strategy, clock=clock)
+    strategy = local_strategy(tiers={"core": 0.7, "large": 0.0, "mid": 0.7, "small": 0.0})
+    engine, _ = decision_engine(api, service, store, strategy=strategy, clock=clock)
     report = await engine.run_profile("local")
     reason = TECHNICAL_EXITS[Family.PAIR_PULLBACK_RSI]
     assert report.exits == (("SOLUSDT", reason),)
@@ -226,11 +203,11 @@ async def test_a_pullback_position_exits_on_its_technical_rule_outside_the_unive
 async def test_a_breakout_position_exits_below_the_level_its_entry_broke(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     base = pair_breakout()
     last = float(base["close"].iloc[-1])
     signal_index = len(base) - 1
-    breakout_strategy = _strategy(
+    breakout_strategy = local_strategy(
         family="pair_volatility_breakout",
         protection={
             "stop": {"atr_mult": 2.0, "max_pct": 7.0},
@@ -244,15 +221,15 @@ async def test_a_breakout_position_exits_below_the_level_its_entry_broke(
     opened_at = datetime.fromtimestamp((ALIGNED + (signal_index + 1) * FOUR_HOURS) / 1000 + 60, UTC)
     clock = Clock()
     clock.now = opened_at + timedelta(hours=8)  # within the maximum holding
-    engine, _ = _engine(api, service, store, strategy=breakout_strategy, clock=clock)
+    engine, _ = decision_engine(api, service, store, strategy=breakout_strategy, clock=clock)
     position_id = await _open(service, store, opened_at)
     # the entry candle closes above the level: no exit yet
     entry = ohlcv([*base["close"], last * 1.001], volumes=[*base["volume"], 100.0])
-    fake.candles[("SOLUSDT", "4h")] = _sol(entry, ALIGNED)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(entry, ALIGNED)
     assert (await engine.run_profile("local")).exits == ()
     # the next one closes back below it
     failed = ohlcv([*entry["close"], last * 0.99], volumes=[*entry["volume"], 100.0])
-    fake.candles[("SOLUSDT", "4h")] = _sol(failed, ALIGNED)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(failed, ALIGNED)
     engine._candles = type(engine._candles)(api)
     report = await engine.run_profile("local")
     assert report.exits == (("SOLUSDT", TECHNICAL_EXITS[Family.PAIR_VOLATILITY_BREAKOUT]),)
@@ -262,13 +239,13 @@ async def test_a_breakout_position_exits_below_the_level_its_entry_broke(
 async def test_a_position_without_its_signal_candle_has_no_level(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    fake.candles[("SOLUSDT", "4h")] = _sol(pair_breakout())
-    breakout = _strategy(
+    setup_market(fake)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_breakout())
+    breakout = local_strategy(
         family="pair_volatility_breakout",
         protection={"take_profit": {"mode": "trailing", "trailing_atr_mult": 1.0}},
     )
-    engine, _ = _engine(api, service, store, strategy=breakout)
+    engine, _ = decision_engine(api, service, store, strategy=breakout)
     position_id = await _open(service, store, datetime(2020, 1, 1, tzinfo=UTC))
     position = await store.get_position(position_id)
     profile = breakout.profiles["local"]
@@ -280,7 +257,7 @@ async def test_a_position_without_a_signal_keeps_only_the_holding_time(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
     """ETHUSDT has too few candles for the indicators: no technical exit to check."""
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     position = await service.open_position(
         profile="ppb",
@@ -288,7 +265,7 @@ async def test_a_position_without_a_signal_keeps_only_the_holding_time(
         policy=POLICY,
     )
     await store.update_position(position.id, opened_at=clock.now - timedelta(hours=8))
-    engine, _ = _engine(api, service, store, strategy=_strategy(), clock=clock)
+    engine, _ = decision_engine(api, service, store, strategy=local_strategy(), clock=clock)
     report = await engine.run_profile("local")
     assert report.exits == ()
     assert (await store.get_position(position.id)).state is PositionState.PROTECTED
@@ -299,9 +276,9 @@ async def _held_out_of_the_universe(
 ) -> int:
     """A position on ETHUSDT, whose 24h volume no longer qualifies it, while SOLUSDT has a setup.
     The universe is built every cycle, so a held pair can drop out of it between two closes."""
-    _setup_market(fake)
-    fake.candles[("SOLUSDT", "4h")] = _sol(pair_pullback())
-    fake.candles[("ETHUSDT", "4h")] = _sol(pair_pullback())  # the held pair has a setup too
+    setup_market(fake)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_pullback())
+    fake.candles[("ETHUSDT", "4h")] = pair_klines(pair_pullback())  # the held pair has a setup too
     fake.volumes["ETHUSDT"] = D(0)
     position = await service.open_position(
         profile="ppb",
@@ -322,8 +299,8 @@ async def test_a_held_pair_that_left_the_universe_does_not_cost_the_cycle(
     position_id = await _held_out_of_the_universe(
         service, store, fake, clock.now - timedelta(hours=8)
     )
-    strategy = _strategy(risk={"max_open_risk_pct": 3.0})  # room for the position that stays
-    engine, _ = _engine(api, service, store, strategy=strategy, clock=clock)
+    strategy = local_strategy(risk={"max_open_risk_pct": 3.0})  # room for the position that stays
+    engine, _ = decision_engine(api, service, store, strategy=strategy, clock=clock)
     assert "ETHUSDT" not in (await engine._universe.get()).by_symbol()
     report = await engine.run_profile("local")
     assert (report.opened, report.exits, report.rejected) == (("SOLUSDT",), (), ())
@@ -355,8 +332,8 @@ async def test_a_held_pair_that_left_the_universe_still_exits(
     position_id = await _held_out_of_the_universe(service, store, fake, clock.now - held_for)
     base = pair_pullback()
     falling = [*base["close"], *(base["close"].iloc[-1] * 0.96**k for k in range(1, 4))]
-    fake.candles[("ETHUSDT", "4h")] = _sol(ohlcv(falling))
-    engine, _ = _engine(api, service, store, strategy=_strategy(), clock=clock)
+    fake.candles[("ETHUSDT", "4h")] = pair_klines(ohlcv(falling))
+    engine, _ = decision_engine(api, service, store, strategy=local_strategy(), clock=clock)
     report = await engine.run_profile("local")
     assert report.exits == (("ETHUSDT", reason),)
     assert report.opened == ("SOLUSDT",)

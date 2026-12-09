@@ -101,12 +101,7 @@ def test_round_price(
 
 def test_round_price_without_tick_is_identity() -> None:
     data = _synthetic()
-    data["filters"][0] = {
-        "filterType": "PRICE_FILTER",
-        "minPrice": "0",
-        "maxPrice": "0",
-        "tickSize": "0",
-    }
+    data["filters"][0]["tickSize"] = "0"
     rules = SymbolRules.from_exchange_info(data)
     assert rules.round_price(D("1.23456")) == D("1.23456")
     assert rules.price_violations(D("1.23456")) == []
@@ -200,15 +195,6 @@ def test_trailing_not_allowed_or_unbounded() -> None:
     assert rules.trailing_violations(1, side=OrderSide.SELL, order_type=OrderType.STOP_LOSS) == []
 
 
-def test_percent_price_violations(btc: SymbolRules) -> None:
-    avg = D("60000")
-    assert btc.percent_price_violations(D("60000"), side=OrderSide.BUY, avg_price=avg) == []
-    assert btc.percent_price_violations(D("20000"), side=OrderSide.BUY, avg_price=avg)
-    assert btc.percent_price_violations(D("40000"), side=OrderSide.SELL, avg_price=avg)
-    rules = SymbolRules.from_exchange_info(_synthetic())
-    assert rules.percent_price_violations(D("1"), side=OrderSide.SELL, avg_price=avg) == []
-
-
 def test_order_validation_error_joins_violations() -> None:
     error = OrderValidationError(["a", "b"])
     assert str(error) == "a; b"
@@ -216,19 +202,17 @@ def test_order_validation_error_joins_violations() -> None:
 
 
 @given(st.decimals(min_value=D("0.01"), max_value=D("999999"), places=6))
-def test_rounded_prices_always_pass_price_filter(price: Decimal) -> None:
-    rules = SymbolRules.from_exchange_info(_symbols()["BTCUSDT"])
+def test_rounded_prices_always_pass_price_filter(btc: SymbolRules, price: Decimal) -> None:
     for rounding in Rounding:
-        rounded = rules.round_price(price, rounding)
-        if rounded >= rules.min_price:
-            assert rules.price_violations(rounded) == []
-    assert rules.round_price(price, Rounding.DOWN) <= price <= rules.round_price(price, Rounding.UP)
+        rounded = btc.round_price(price, rounding)
+        if rounded >= btc.min_price:
+            assert btc.price_violations(rounded) == []
+    assert btc.round_price(price, Rounding.DOWN) <= price <= btc.round_price(price, Rounding.UP)
 
 
 @given(st.decimals(min_value=D("0.00001"), max_value=D("9000"), places=9))
-def test_rounded_qty_never_exceeds_input_and_is_valid(qty: Decimal) -> None:
-    rules = SymbolRules.from_exchange_info(_symbols()["BTCUSDT"])
-    rounded = rules.round_qty(qty)
+def test_rounded_qty_never_exceeds_input_and_is_valid(btc: SymbolRules, qty: Decimal) -> None:
+    rounded = btc.round_qty(qty)
     assert rounded <= qty
-    assert qty - rounded < rules.step_size
-    assert rules.qty_violations(rounded) == []
+    assert qty - rounded < btc.step_size
+    assert btc.qty_violations(rounded) == []

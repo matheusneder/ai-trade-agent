@@ -13,7 +13,7 @@ from lab.paper import CANDIDATES, PaperPortfolio, replay
 from scripts.tape_export import export, main
 from sqlalchemy import func, select
 
-from tests.unit.strategy.test_portfolio_and_exits import CONFIG, _candidate
+from tests.support.strategy import CONFIG, candidate_for
 from trade_agent.persistence.db import Database
 from trade_agent.persistence.models import TapeQuoteRecord
 from trade_agent.persistence.store import Store
@@ -39,7 +39,7 @@ async def _decide(
         state="running",
         research=research,
         exposure_multiplier=D("0.5"),
-        candidates=CANDIDATES.dump_python([_candidate(s) for s in symbols], mode="json"),
+        candidates=CANDIDATES.dump_python([candidate_for(s) for s in symbols], mode="json"),
     )
 
 
@@ -61,7 +61,7 @@ async def test_decisions_read_a_half_open_interval_with_a_profile_filter(store: 
     assert [r.profile for r in only] == ["moderado"]
     (first,) = await store.tape_decisions(NOW, NOW + MINUTE)
     assert first.exposure_multiplier == D("0.5") and first.state == "running"
-    assert CANDIDATES.validate_python(first.candidates) == [_candidate("SOLUSDT")]
+    assert CANDIDATES.validate_python(first.candidates) == [candidate_for("SOLUSDT")]
 
 
 async def test_quotes_go_in_one_statement_and_read_a_half_open_interval(
@@ -92,7 +92,7 @@ async def test_setup_symbols_give_the_last_setup_within_the_window(store: Store)
         state="running",
         research="ok",
         exposure_multiplier=D(1),
-        candidates=CANDIDATES.dump_python([_candidate("ETHUSDT", setup=None)], mode="json"),
+        candidates=CANDIDATES.dump_python([candidate_for("ETHUSDT", setup=None)], mode="json"),
     )
     assert await store.tape_setup_symbols(NOW - timedelta(days=19)) == {"SOLUSDT": NOW}
     assert await store.tape_setup_symbols(old) == {"SOLUSDT": NOW, "ADAUSDT": old}
@@ -139,7 +139,7 @@ async def test_the_export_orders_events_with_quotes_first_within_an_instant(
     assert decision["profile"] == "conservador"
     assert decision["exposure_multiplier"] == "0.5"
     assert (decision["state"], decision["research"]) == ("running", "ok")
-    assert CANDIDATES.validate_python(decision["candidates"]) == [_candidate("SOLUSDT")]
+    assert CANDIDATES.validate_python(decision["candidates"]) == [candidate_for("SOLUSDT")]
     assert summary == {
         "since": (NOW - timedelta(days=1)).isoformat(),
         "until_exclusive": (NOW + timedelta(days=1)).isoformat(),
@@ -183,8 +183,8 @@ async def test_the_export_drops_the_candidates_the_replay_would_refuse(
 ) -> None:
     """One candidate with an empty book makes the replay refuse the whole tape; the table keeps
     what the planner received."""
-    good = _candidate("SOLUSDT", opinion=MarketOpinion(D(1), D(1)))
-    empty, crossed = _candidate("ETHUSDT", price="0"), _candidate("XRPUSDT", price="2")
+    good = candidate_for("SOLUSDT", opinion=MarketOpinion(D(1), D(1)))
+    empty, crossed = candidate_for("ETHUSDT", price="0"), candidate_for("XRPUSDT", price="2")
     crossed = replace(crossed, bid=D(3), ask=D(2))
     await store.add_tape_decision(
         at=NOW,

@@ -451,7 +451,7 @@ def run_metrics(run: Run, extra_bps: float = 0) -> dict[str, Any]:
         daily = daily_returns(equity)
         sharpe, sortino = ratios(daily)
         held = (trades["closed"] - trades["opened"]).sum() if len(trades) else pd.Timedelta(0)
-        notional = float((trades["stake_amount"]).sum()) if len(trades) else 0.0
+        notional = float(trades["stake_amount"].sum()) if len(trades) else 0.0
         result |= {
             "return": total,
             "annualized": ((1 + total / 100) ** (365 / days) - 1) * 100,
@@ -671,7 +671,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for directory in sorted(p for p in args.runs.iterdir() if p.is_dir()):
         if args.only and not directory.name.startswith(tuple(args.only)):
             continue
-        if not list((directory / "user_data" / "backtest_results").glob("wf-*/*.zip")):
+        if not any((directory / "user_data" / "backtest_results").glob("wf-*/*.zip")):
             continue
         run = load_run(directory)
         # the extra costs are reported for the continuous runs, the operation's capital model

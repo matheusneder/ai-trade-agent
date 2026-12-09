@@ -20,13 +20,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from trade_agent.execution.orders import EntryMode, EntryOrder, ProtectionPolicy
+from trade_agent.execution.orders import BIPS, EntryMode, EntryOrder, ProtectionPolicy
 from trade_agent.market.universe import Tier, UniverseMember
 from trade_agent.signals import Signal
 from trade_agent.strategy.profiles import ProfileConfig
 
 ZERO = Decimal(0)
-BIPS = Decimal(10_000)
 PCT = Decimal(100)
 NO_APPROVAL = "sem aprovação do analista"
 

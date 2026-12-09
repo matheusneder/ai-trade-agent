@@ -18,7 +18,6 @@ import respx
 import yaml
 from scripts import signoz_dashboards
 from scripts.signoz_dashboards import (
-    GRID_COLUMNS,
     OUTPUT,
     SCHEMA_VERSION,
     SigNozSettings,
@@ -34,6 +33,7 @@ from scripts.signoz_dashboards import (
 from trade_agent import tracing
 
 ROOT = Path(__file__).parents[3]
+GRID_COLUMNS = 12  # the width of SigNoz's dashboard grid
 METRICS_SOURCE = (ROOT / "src" / "trade_agent" / "metrics.py").read_text(encoding="utf-8")
 COMPOSE: dict[str, Any] = yaml.safe_load(
     (ROOT / "deploy" / "stack.yml").read_text(encoding="utf-8")

@@ -86,7 +86,8 @@ def test_the_alert_tells_the_profiles_with_the_filter_from_the_ones_without_it()
     legacy = config.profiles["conservador"]
     no_filter = legacy.model_copy(update={"signals": {"use_regime_filter": False}})
     profiles = {"conservador": legacy, "sem_filtro": no_filter, "local": config.profiles["local"]}
-    text = RegimeWatch(None, None, ema=200, profiles=profiles).text("4h", DOWN)  # type: ignore[arg-type]
+    watch = RegimeWatch(None, None, ema=200, profiles=profiles)  # type: ignore[arg-type]
+    text = watch.text("4h", DOWN)
     assert text.endswith(
         "o perfil com o filtro de regime (conservador) não abre compras até o BTCUSDT fechar "
         "acima da EMA200; sem_filtro, local seguem os sinais do próprio par."
@@ -96,5 +97,5 @@ def test_the_alert_tells_the_profiles_with_the_filter_from_the_ones_without_it()
         "; nenhum perfil deste timeframe usa o filtro de regime; local segue os sinais do "
         "próprio par."
     )
-    other_timeframe = RegimeWatch(None, None, ema=200, profiles=profiles).text("1h", DOWN)  # type: ignore[arg-type]
+    other_timeframe = watch.text("1h", DOWN)
     assert other_timeframe.endswith("nenhum perfil deste timeframe usa o filtro de regime.")

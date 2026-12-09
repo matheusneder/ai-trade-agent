@@ -13,6 +13,9 @@ from trade_agent.execution.orders import (
     FixedStop,
     LimitTakeProfit,
     Protection,
+    ProtectionPolicy,
+    StopMode,
+    TakeProfitMode,
     TrailingStop,
     TrailingTakeProfit,
     build_market_sell,
@@ -205,8 +208,6 @@ def test_build_market_sell_rejects_dust_and_unsupported() -> None:
 
 
 def test_protection_policy_resolves_trailing_tp_and_fixed_stop() -> None:
-    from trade_agent.execution.orders import ProtectionPolicy, StopMode, TakeProfitMode
-
     policy = ProtectionPolicy(
         take_profit_mode=TakeProfitMode.TRAILING,
         take_profit_pct=D("3"),
@@ -220,8 +221,6 @@ def test_protection_policy_resolves_trailing_tp_and_fixed_stop() -> None:
 
 
 def test_protection_policy_resolves_limit_tp_and_trailing_stop() -> None:
-    from trade_agent.execution.orders import ProtectionPolicy, StopMode, TakeProfitMode
-
     policy = ProtectionPolicy(
         take_profit_mode=TakeProfitMode.LIMIT,
         take_profit_pct=D("5"),
@@ -240,12 +239,10 @@ def test_protection_policy_resolves_limit_tp_and_trailing_stop() -> None:
         ({"take_profit_trailing_bips": None}, "take_profit_trailing_bips"),
         ({"stop_pct": None}, "stop_pct"),
         ({"stop_pct": D("100")}, "stop_pct"),
-        ({"stop_mode": "trailing", "stop_pct": None}, "stop_trailing_bips"),
+        ({"stop_mode": StopMode.TRAILING, "stop_pct": None}, "stop_trailing_bips"),
     ],
 )
 def test_protection_policy_validation(kwargs: dict[str, object], message: str) -> None:
-    from trade_agent.execution.orders import ProtectionPolicy, StopMode, TakeProfitMode
-
     base: dict[str, object] = {
         "take_profit_mode": TakeProfitMode.TRAILING,
         "take_profit_pct": D("3"),
@@ -254,7 +251,5 @@ def test_protection_policy_validation(kwargs: dict[str, object], message: str) -
         "stop_pct": D("4"),
     }
     base.update(kwargs)
-    if isinstance(base["stop_mode"], str):
-        base["stop_mode"] = StopMode(base["stop_mode"])
     with pytest.raises(ValueError, match=message):
         ProtectionPolicy(**base)  # type: ignore[arg-type]

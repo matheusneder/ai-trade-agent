@@ -452,10 +452,7 @@ def latest_result(directory: Path) -> Path:
 
 
 def _compounded(values: Sequence[float]) -> float:
-    total = 1.0
-    for value in values:
-        total *= 1 + value / 100
-    return (total - 1) * 100
+    return (math.prod(1 + value / 100 for value in values) - 1) * 100
 
 
 def _pct(value: float | None) -> str:

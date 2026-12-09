@@ -31,6 +31,10 @@ TRIAGE = {
         {"id": 1, "relevance": 0.8, "category": "hack", "severity": "critical", "assets": ["SOL"]}
     ]
 }
+TRIAGE_CALL: dict[str, Any] = {
+    "purpose": "triage", "model": "claude-sonnet-5", "system": "S", "content": "C",
+    "output": TriageDraft, "max_tokens": 2000,
+}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -87,14 +91,7 @@ async def test_selective_retry_success(
     client = ClaudeClient(
         fake.client(), CONFIG, MemoryLedger(), lambda: NOW, cycle_allowance=Decimal(1)
     )
-    await client.structured(
-        purpose="triage",
-        model="claude-sonnet-5",
-        system="S",
-        content="C",
-        output=TriageDraft,
-        max_tokens=2000,
-    )
+    await client.structured(**TRIAGE_CALL)
     assert attempts == 2 and not client.uncertain_charge
     assert sleeps == [1 if failure else 3]
 
@@ -116,14 +113,7 @@ async def test_retry_wait_is_cancelled_by_total_timeout(monkeypatch: pytest.Monk
     )
     with pytest.raises(TimeoutError):
         async with asyncio.timeout(0.05):
-            await client.structured(
-                purpose="triage",
-                model="claude-sonnet-5",
-                system="S",
-                content="C",
-                output=TriageDraft,
-                max_tokens=2000,
-            )
+            await client.structured(**TRIAGE_CALL)
     assert not client.uncertain_charge
 
 
@@ -156,20 +146,12 @@ async def test_sdk_retries_only_in_default_mode(
         sdk, CONFIG, MemoryLedger(), lambda: NOW, cycle_allowance=Decimal(1) if bounded else None
     )
     assert client._client.max_retries == (0 if bounded else 2)
-    kwargs: dict[str, Any] = dict(
-        purpose="triage",
-        model="claude-sonnet-5",
-        system="S",
-        content="C",
-        output=TriageDraft,
-        max_tokens=2000,
-    )
     if recover and not bounded:
-        await client.structured(**kwargs)
+        await client.structured(**TRIAGE_CALL)
         assert not client.uncertain_charge
     else:
         with pytest.raises(LlmError):
-            await client.structured(**kwargs)
+            await client.structured(**TRIAGE_CALL)
     expected_attempts = (2 if failure == 429 else 1) if bounded else 3
     assert attempts == expected_attempts
 
@@ -180,28 +162,14 @@ async def test_cycle_allowance_reduces_output_and_omits_unaffordable_calls() -> 
     client = ClaudeClient(
         fake.client(), CONFIG, MemoryLedger(), lambda: NOW, cycle_allowance=Decimal(".1")
     )
-    await client.structured(
-        purpose="triage",
-        model="claude-sonnet-5",
-        system="S",
-        content="C",
-        output=TriageDraft,
-        max_tokens=10000,
-    )
+    await client.structured(**{**TRIAGE_CALL, "max_tokens": 10000})
     assert 1024 <= fake.requests[0]["max_tokens"] < 10000
     assert client.budget_notes and "reduzida" in client.budget_notes[0]
     poor = ClaudeClient(
         fake.client(), CONFIG, MemoryLedger(), lambda: NOW, cycle_allowance=Decimal(".001")
     )
     with pytest.raises(BudgetExceededError, match="saldo insuficiente"):
-        await poor.structured(
-            purpose="triage",
-            model="claude-sonnet-5",
-            system="S",
-            content="C",
-            output=TriageDraft,
-            max_tokens=10000,
-        )
+        await poor.structured(**{**TRIAGE_CALL, "max_tokens": 10000})
     assert len(fake.requests) == 1
 
 
@@ -218,14 +186,7 @@ async def test_bounded_calls_fail_closed_on_counting_and_connection_errors(
         AsyncMock(side_effect=anthropic.APIConnectionError(request=request)),
     )
     with pytest.raises(LlmError, match="contagem"):
-        await client.structured(
-            purpose="triage",
-            model="claude-sonnet-5",
-            system="S",
-            content="C",
-            output=TriageDraft,
-            max_tokens=2000,
-        )
+        await client.structured(**TRIAGE_CALL)
     assert bool(client.uncertain_charge) is False
     with pytest.raises(BudgetExceededError, match="ferramentas"):
         await client._fit_budget("web", {"tools": [{"type": "web_search"}]})
@@ -240,14 +201,7 @@ async def test_bounded_calls_fail_closed_on_counting_and_connection_errors(
         AsyncMock(side_effect=anthropic.APIConnectionError(request=request)),
     )
     with pytest.raises(LlmError, match="APIConnectionError"):
-        await client.structured(
-            purpose="triage",
-            model="claude-sonnet-5",
-            system="S",
-            content="C",
-            output=TriageDraft,
-            max_tokens=2000,
-        )
+        await client.structured(**TRIAGE_CALL)
     assert client.uncertain_charge
     with pytest.raises(BudgetExceededError, match="cobrança anterior"):
         await client._fit_budget("triage", {})
@@ -285,14 +239,7 @@ async def test_rejections_do_not_create_uncertain_charges(status: int, uncertain
         fake.client(), CONFIG, MemoryLedger(), lambda: NOW, cycle_allowance=Decimal(1)
     )
     with pytest.raises(LlmError):
-        await client.structured(
-            purpose="analyst",
-            model="claude-sonnet-5",
-            system="S",
-            content="C",
-            output=TriageDraft,
-            max_tokens=2000,
-        )
+        await client.structured(**{**TRIAGE_CALL, "purpose": "analyst"})
     assert client.uncertain_charge is uncertain
     assert len(fake.requests) == (2 if status == 429 else 1)
 
@@ -328,14 +275,7 @@ async def test_transport_cause_distinguishes_pre_send_from_lost_response(
         fake.client(), CONFIG, MemoryLedger(), lambda: NOW, cycle_allowance=Decimal(1)
     )
     with pytest.raises(LlmError):
-        await client.structured(
-            purpose="analyst",
-            model="claude-sonnet-5",
-            system="S",
-            content="C",
-            output=TriageDraft,
-            max_tokens=2000,
-        )
+        await client.structured(**{**TRIAGE_CALL, "purpose": "analyst"})
     assert client.uncertain_charge is uncertain
 
 

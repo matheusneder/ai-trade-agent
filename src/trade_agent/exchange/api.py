@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
 from typing import Any, Literal
 
 from trade_agent.exchange.errors import NO_SUCH_ORDER_CODE, BinanceRejectedError
@@ -10,7 +9,6 @@ from trade_agent.exchange.models import (
     Account,
     AggTrade,
     BookTicker,
-    CommissionRates,
     Order,
     OrderList,
     Ticker24h,
@@ -111,19 +109,10 @@ class BinanceSpotApi:
         data = await self.rest.signed("GET", "/sapi/v1/spot/delist-schedule")
         return {symbol for item in data for symbol in item.get("symbols", ())}
 
-    async def avg_price(self, symbol: str) -> Decimal:
-        """Weighted average price of the last few minutes (basis of ``PERCENT_PRICE_BY_SIDE``)."""
-        data = await self.rest.public("GET", "/api/v3/avgPrice", {"symbol": symbol})
-        return Decimal(data["price"])
-
     # ------------------------------------------------------------------ account
     async def account(self) -> Account:
         data = await self.rest.signed("GET", "/api/v3/account", {"omitZeroBalances": True})
         return Account.model_validate(data)
-
-    async def commission(self, symbol: str) -> CommissionRates:
-        data = await self.rest.signed("GET", "/api/v3/account/commission", {"symbol": symbol})
-        return CommissionRates.model_validate(data)
 
     async def my_trades(
         self,
@@ -174,19 +163,6 @@ class BinanceSpotApi:
             if _is_not_found(exc):
                 return None
             raise
-
-    async def open_orders(self, symbol: str | None = None) -> list[Order]:
-        data = await self.rest.signed("GET", "/api/v3/openOrders", {"symbol": symbol})
-        return [Order.model_validate(item) for item in data]
-
-    async def cancel_order(self, symbol: str, *, client_order_id: str) -> Order:
-        data = await self.rest.signed(
-            "DELETE",
-            "/api/v3/order",
-            {"symbol": symbol, "origClientOrderId": client_order_id},
-            trading=True,
-        )
-        return Order.model_validate(data)
 
     # ------------------------------------------------------------------ order lists
     async def place_order_list(

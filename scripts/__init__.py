@@ -1,1 +1,1 @@
-"""Operational utilities (spike, generation of the Grafana dashboards)."""
+"""Operational utilities (dashboard generators, reports and audits)."""

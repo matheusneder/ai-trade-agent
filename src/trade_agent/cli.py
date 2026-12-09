@@ -37,6 +37,7 @@ from trade_agent.exchange.rules import OrderValidationError
 from trade_agent.execution.gateway import ExecutionGateway, OrderOutcomeUnknownError
 from trade_agent.execution.ids import new_decision_id, order_ids
 from trade_agent.execution.orders import (
+    BIPS,
     EntryMode,
     EntryOrder,
     ProtectionPolicy,
@@ -56,7 +57,6 @@ from trade_agent.research.commands import (
 )
 
 MANUAL_PROFILE = "man"
-BIPS = Decimal(10_000)
 
 type ApiFactory = Callable[[Settings], AbstractAsyncContextManager[BinanceSpotApi]]
 

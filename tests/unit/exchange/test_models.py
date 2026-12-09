@@ -3,7 +3,6 @@ from decimal import Decimal
 from trade_agent.exchange.models import (
     Account,
     BookTicker,
-    CommissionRates,
     ListOrderStatus,
     Order,
     OrderList,
@@ -147,20 +146,3 @@ def test_book_ticker_and_trade() -> None:
     )
     assert trade.commission == Decimal("0.001")
     assert trade.order_list_id == -1
-
-
-def test_commission_rates_totals() -> None:
-    rates = CommissionRates.model_validate(
-        {
-            "symbol": "BTCUSDT",
-            "standardCommission": {"maker": "0.001", "taker": "0.001", "buyer": "0", "seller": "0"},
-            "taxCommission": {"maker": "0.0001", "taker": "0.0002"},
-            "discount": {"enabledForAccount": True},
-        }
-    )
-    assert rates.maker_rate == Decimal("0.0011")
-    assert rates.taker_rate == Decimal("0.0012")
-    only_standard = CommissionRates.model_validate(
-        {"symbol": "X", "standardCommission": {"maker": "0.001", "taker": "0.002"}}
-    )
-    assert only_standard.taker_rate == Decimal("0.002")

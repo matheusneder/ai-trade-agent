@@ -10,6 +10,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from tests.support.database import terminate_lock_holder
+from tests.support.execution import POLICY, fail_lookups
 from tests.support.fake_binance import FakeBinance, Fault
 from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.exchange.models import Balance
@@ -21,7 +22,7 @@ from trade_agent.exchange.user_stream import (
     UserEvent,
 )
 from trade_agent.execution.ids import order_ids
-from trade_agent.execution.orders import EntryOrder, ProtectionPolicy, StopMode, TakeProfitMode
+from trade_agent.execution.orders import EntryOrder
 from trade_agent.execution.positions import PositionState
 from trade_agent.execution.service import PositionService
 from trade_agent.persistence.db import AGENT_LOCK_KEY, AlreadyRunningError, Database
@@ -31,13 +32,6 @@ from trade_agent.runtime import AgentRuntime, affected_decision
 
 D = Decimal
 S = PositionState
-POLICY = ProtectionPolicy(
-    TakeProfitMode.TRAILING, D("3"), StopMode.FIXED, take_profit_trailing_bips=100, stop_pct=D("4")
-)
-
-
-async def _no_sleep(_: float) -> None:
-    return None
 
 
 def _later() -> Callable[[], datetime]:
@@ -74,8 +68,7 @@ async def test_reconcile_resolves_unknown_intents(
     service: PositionService, store: Store, api: BinanceSpotApi, fake: FakeBinance
 ) -> None:
     fake.inject(Fault("POST", "/api/v3/orderList/opoco", "timeout_after"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    fail_lookups(fake, "/api/v3/orderList")
     position_id = await _open(service, "aaaaaaaaaa")
     report = await Reconciler(api, service, store).reconcile_all()
     assert report.intents_confirmed == 1
@@ -331,9 +324,7 @@ async def test_reconciler_confirms_protection_before_service_adopts_it(
     position_id = await _open(service, "aaaaaaaaaa")
     fake.expire_list_legs(order_ids("mod", "aaaaaaaaaa").list_id, "EXCHANGE_CANCELED")
     fake.inject(Fault("POST", "/api/v3/orderList/oco", "timeout_after"))
-    fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before", skip=1))
-    fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
-    fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    fail_lookups(fake, "/api/v3/orderList", skip=1)
     await service.sync(await store.get_position(position_id))
     report = await Reconciler(api, service, store).reconcile_all()
     assert report.intents_confirmed == 1  # resolved before the position sync
@@ -348,8 +339,7 @@ async def test_reconciler_confirms_exit_before_service_finalizes_it(
 ) -> None:
     position_id = await _open(service, "aaaaaaaaaa")
     fake.inject(Fault("POST", "/api/v3/order", "timeout_after"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/order", "timeout_before"))
+    fail_lookups(fake, "/api/v3/order")
     await service.close_position(await store.get_position(position_id))
     report = await Reconciler(api, service, store).reconcile_all()
     assert report.intents_confirmed == 1

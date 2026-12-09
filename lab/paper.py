@@ -212,6 +212,7 @@ class PaperPortfolio:
                 continue
             self.cash[name] -= spent
             limit = idea.policy.take_profit_mode is TakeProfitMode.LIMIT
+            take_profit = price * (1 + idea.policy.take_profit_pct / 100)
             self.positions[idea.symbol] = PaperPosition(
                 idea,
                 idea.entry.quantity,
@@ -220,8 +221,8 @@ class PaperPortfolio:
                 at,
                 bid,
                 price * (1 - (idea.policy.stop_pct or D(0)) / 100),
-                activation=price * (1 + idea.policy.take_profit_pct / 100),
-                target=price * (1 + idea.policy.take_profit_pct / 100) if limit else None,
+                activation=take_profit,
+                target=take_profit if limit else None,
                 level=signals[idea.symbol].level,
             )
 

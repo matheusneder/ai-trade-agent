@@ -168,9 +168,9 @@ class ProtectionConfig(_Strict):
         pair-local options (D-044) also read the round-trip ``cost_pct`` (``activation_r``)
         and the signal's ``target_pct`` (``signal_target``), both percentages."""
         take_profit = self.take_profit
+        capped = min(stop_pct, self.stop.max_pct or stop_pct)
         activation = take_profit.activation_for(atr_pct)
         if take_profit.activation_r is not None:
-            capped = min(stop_pct, self.stop.max_pct or stop_pct)
             net = Decimal(str(take_profit.activation_r)) * (capped + cost_pct) + cost_pct
             activation = max(activation, net)
         if take_profit.signal_target:
@@ -182,7 +182,7 @@ class ProtectionConfig(_Strict):
                 take_profit_pct=activation,
                 take_profit_trailing_bips=trailing,
                 stop_mode=StopMode.FIXED,
-                stop_pct=min(stop_pct, self.stop.max_pct or stop_pct),
+                stop_pct=capped,
             )
         return ProtectionPolicy(
             take_profit_mode=take_profit.mode,

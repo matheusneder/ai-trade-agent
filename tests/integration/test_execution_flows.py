@@ -37,8 +37,8 @@ def _entry(mode: EntryMode = EntryMode.LIMIT_FOK, price: str = "63100") -> Entry
     return EntryOrder("BTCUSDT", quantity=D("0.01"), limit_price=D(price), mode=mode)
 
 
-async def _open(gateway: ExecutionGateway, **kw: object) -> None:
-    await gateway.submit_order_list("opoco", build_opoco(_entry(**kw), PROTECTION, IDS, BTC))  # type: ignore[arg-type]
+async def _open(gateway: ExecutionGateway) -> None:
+    await gateway.submit_order_list("opoco", build_opoco(_entry(), PROTECTION, IDS, BTC))
 
 
 async def test_opoco_fok_arms_protection_with_received_quantity(

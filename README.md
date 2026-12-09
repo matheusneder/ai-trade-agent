@@ -42,19 +42,6 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 
 Never enable the withdrawal permission on the API keys.
 
-## OPOCO spike
-
-Validates, in a new environment (Testnet or Demo), the order types the architecture depends on:
-
-```bash
-uv run python scripts/spike_opoco.py --env-file .env           # uses BTCUSDT by default
-uv run python scripts/spike_opoco.py --env-file .env --symbol ETHUSDT
-```
-
-The script refuses the `prod` environment. The raw results go to `var/spike/`.
-
-Result on the Spot Testnet (19/19, 2026-09-28) and findings about the API: [`doc/01-requirements-and-binance.md`](doc/01-requirements-and-binance.md) (§3).
-
 ## Manual operation CLI
 
 Queries and protected orders (Testnet/Demo). Sending orders requires `TA_TRADING_ENABLED=true`; in production, also `--confirm-prod`.
@@ -153,7 +140,7 @@ tests/contract/       contract tests against live external APIs (network; `uv ru
 tests/live/           tests against Testnet/Demo (`live` marker)
 tests/grafana-dashboard-smoke-tests/  E2E smoke tests of the Grafana dashboards (`e2e` marker)
 tests/signoz-dashboard-smoke-tests/  SigNoz dashboards end to end (Docker + Playwright; see its README)
-scripts/              OPOCO spike and the Grafana and SigNoz dashboard generators
+scripts/              Grafana and SigNoz dashboard generators, reports and audits
 lab/                  backtesting lab (Freqtrade through Docker, walk-forward)
 config/               allocation profiles (profiles.yaml) and analyst (research.yaml)
 evals/                labeled cases to evaluate the LLM analyst

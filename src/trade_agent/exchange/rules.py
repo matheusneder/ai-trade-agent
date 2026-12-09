@@ -1,8 +1,8 @@
 """Trading rules (filters) of a symbol and rounding of price and quantity.
 
 Implements the rules from Binance's ``filters.md`` that affect the agent's orders:
-``PRICE_FILTER``, ``LOT_SIZE``, ``MARKET_LOT_SIZE``, ``NOTIONAL``/``MIN_NOTIONAL``,
-``PERCENT_PRICE_BY_SIDE``, ``TRAILING_DELTA`` and order count limits.
+``PRICE_FILTER``, ``LOT_SIZE``, ``MARKET_LOT_SIZE``, ``NOTIONAL``/``MIN_NOTIONAL`` and
+``TRAILING_DELTA``. ``PERCENT_PRICE_BY_SIDE`` and the order count limits are only parsed.
 """
 
 from collections.abc import Mapping
@@ -58,8 +58,8 @@ _ABOVE_TRAILING = frozenset(
 )
 
 
-def _dec(value: Any, default: Decimal = ZERO) -> Decimal:
-    return Decimal(str(value)) if value is not None else default
+def _dec(value: Any) -> Decimal:
+    return Decimal(str(value)) if value is not None else ZERO
 
 
 def _snap(value: Decimal, base: Decimal, step: Decimal, rounding: Rounding) -> Decimal:
@@ -264,22 +264,6 @@ class SymbolRules:
             low, high = self.trailing.min_below, self.trailing.max_below
         if not low <= delta <= high:
             return [f"TRAILING_DELTA: {delta} fora do intervalo [{low}, {high}]"]
-        return []
-
-    def percent_price_violations(
-        self, price: Decimal, *, side: OrderSide, avg_price: Decimal
-    ) -> list[str]:
-        pps = self.percent_price_by_side
-        if pps is None:
-            return []
-        up, down = (
-            (pps.bid_up, pps.bid_down) if side is OrderSide.BUY else (pps.ask_up, pps.ask_down)
-        )
-        if not avg_price * down <= price <= avg_price * up:
-            return [
-                f"PERCENT_PRICE_BY_SIDE: preço {format_decimal(price)} fora da faixa "
-                f"[{format_decimal(avg_price * down)}, {format_decimal(avg_price * up)}]"
-            ]
         return []
 
 

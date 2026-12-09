@@ -409,25 +409,17 @@ class LeadTracker:
         """Metrics and log of the reading, and the source going down or coming back."""
         view = self.view(now)
         consensus = self._publish(view, errors=outcome.failed)
-        tracing.annotate(
-            profile=self._profile,
-            status=view.status,
-            selected=len(self._followed),
-            fresh=view.fresh,
-            consensus=consensus,
-            requests=outcome.ok,
-            failed=outcome.failed,
-        )
-        log.debug(
-            "leads.refreshed",
-            profile=self._profile,
-            status=view.status,
-            selected=len(self._followed),
-            fresh=view.fresh,
-            consensus=consensus,
-            requests=outcome.ok,
-            failed=outcome.failed,
-        )
+        fields: dict[str, object] = {
+            "profile": self._profile,
+            "status": view.status,
+            "selected": len(self._followed),
+            "fresh": view.fresh,
+            "consensus": consensus,
+            "requests": outcome.ok,
+            "failed": outcome.failed,
+        }
+        tracing.annotate(**fields)
+        log.debug("leads.refreshed", **fields)
         down = outcome.ok == 0 and outcome.failed > 0
         if down == self._down or (outcome.ok == 0 and not down):
             return  # no change, or a reading that asked nothing

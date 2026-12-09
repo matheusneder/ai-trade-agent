@@ -211,7 +211,6 @@ def test_select_universe_assigns_tiers_and_history() -> None:
         "CCCUSDT": Tier.SMALL,
     }  # fmt: skip
     assert universe.excluded["NEWUSDT"] == "histórico curto"
-    assert universe.symbols(frozenset({Tier.CORE})) == ["BTCUSDT", "ETHUSDT"]
     assert universe.by_symbol()["SOLUSDT"].rank == 1
     assert universe.by_symbol()["SOLUSDT"].spread_bps == D(2)
 
@@ -244,7 +243,7 @@ async def test_build_universe_from_exchange(market_api: tuple[FakeBinance, Binan
     fake, api = market_api
     fake.delisted = {"ETHUSDT"}
     universe = await build_universe(api, UniverseConfig())
-    assert universe.symbols() == ["BTCUSDT"]
+    assert [m.symbol for m in universe.members] == ["BTCUSDT"]
     assert universe.excluded["ETHUSDT"] == "delistagem agendada"
     assert universe.excluded["SOLUSDT"] == "histórico curto"
 
@@ -255,7 +254,7 @@ async def test_build_universe_without_delist_endpoint(
     fake, api = market_api
     fake.inject(Fault("GET", "/sapi/v1/spot/delist-schedule", "reject", code=-1000, message="n/d"))
     universe = await build_universe(api, UniverseConfig())
-    assert universe.symbols() == ["BTCUSDT", "ETHUSDT"]
+    assert [m.symbol for m in universe.members] == ["BTCUSDT", "ETHUSDT"]
 
 
 async def test_build_universe_where_there_is_no_delist_schedule(
@@ -264,5 +263,5 @@ async def test_build_universe_where_there_is_no_delist_schedule(
     fake, api = market_api
     fake.delisted = {"ETHUSDT"}
     universe = await build_universe(api, UniverseConfig(delist_schedule=False))
-    assert universe.symbols() == ["BTCUSDT", "ETHUSDT"]
+    assert [m.symbol for m in universe.members] == ["BTCUSDT", "ETHUSDT"]
     assert fake.calls("GET", "/sapi/v1/spot/delist-schedule") == []

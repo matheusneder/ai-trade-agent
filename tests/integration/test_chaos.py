@@ -10,6 +10,7 @@ from decimal import Decimal
 
 import pytest
 
+from tests.support.execution import POLICY, no_sleep
 from tests.support.fake_binance import FakeBinance
 from trade_agent.exchange.api import BinanceSpotApi, OrderListKind
 from trade_agent.exchange.models import OrderList
@@ -20,9 +21,6 @@ from trade_agent.execution.orders import (
     EntryOrder,
     FixedStop,
     Protection,
-    ProtectionPolicy,
-    StopMode,
-    TakeProfitMode,
     TrailingTakeProfit,
 )
 from trade_agent.execution.positions import ExitReason, PositionState
@@ -33,9 +31,6 @@ from trade_agent.reconcile.reconciler import Reconciler
 D = Decimal
 S = PositionState
 DECISION = "c0ffee1234"
-POLICY = ProtectionPolicy(
-    TakeProfitMode.TRAILING, D("3"), StopMode.FIXED, take_profit_trailing_bips=100, stop_pct=D("4")
-)
 ENTRY = EntryOrder("BTCUSDT", quantity=D("0.01"), limit_price=D("63100"))
 
 
@@ -43,13 +38,9 @@ class SimulatedCrash(BaseException):
     """Process death: it is not caught by the code's ``except Exception``."""
 
 
-async def _no_sleep(_: float) -> None:
-    return None
-
-
 class CrashingGateway(ExecutionGateway):
     def __init__(self, api: BinanceSpotApi, crash: str) -> None:
-        super().__init__(api, sleep=_no_sleep)
+        super().__init__(api, sleep=no_sleep)
         self.crash = crash
 
     async def submit_order_list(
@@ -79,13 +70,13 @@ def _service(
     gateway: ExecutionGateway | None = None,
     now: Callable[[], datetime] | None = None,
 ) -> PositionService:
-    gateway = gateway or ExecutionGateway(api, sleep=_no_sleep)
+    gateway = gateway or ExecutionGateway(api, sleep=no_sleep)
     if now is None:
         return PositionService(api, gateway, store, RulesCache(api))
     return PositionService(api, gateway, store, RulesCache(api), now=now)
 
 
-async def _restart(api: BinanceSpotApi, store: Store, *, minutes: int = 0) -> Reconciler:
+def _restart(api: BinanceSpotApi, store: Store, *, minutes: int = 0) -> Reconciler:
     """New instance (new services, same database), with an optionally advanced clock."""
     if not minutes:
         return Reconciler(api, _service(api, store), store)
@@ -105,9 +96,9 @@ async def test_crash_after_intent_before_send(
         )
     [planned] = await store.active_positions()
     assert planned.state is S.PLANNED
-    await (await _restart(api, store)).reconcile_all()  # within the grace period: waits
+    await _restart(api, store).reconcile_all()  # within the grace period: waits
     assert (await store.get_position(planned.id)).state is S.PLANNED
-    await (await _restart(api, store, minutes=5)).reconcile_all()
+    await _restart(api, store, minutes=5).reconcile_all()
     assert (await store.get_position(planned.id)).state is S.REJECTED
     assert fake.lists == {}  # never sent, never resent
 
@@ -121,7 +112,7 @@ async def test_crash_after_send_before_recording(
         )
     [planned] = await store.active_positions()
     assert planned.state is S.PLANNED
-    report = await (await _restart(api, store)).reconcile_all()
+    report = await _restart(api, store).reconcile_all()
     assert report.intents_confirmed == 1
     recovered = await store.get_position(planned.id)
     assert recovered.state is S.PROTECTED
@@ -137,7 +128,7 @@ async def test_exit_executed_while_agent_offline(
     )
     for price in ("65000", "67000", "66300"):  # trailing TP fills with the agent down
         fake.set_price("BTCUSDT", D(price))
-    await (await _restart(api, store)).reconcile_all()
+    await _restart(api, store).reconcile_all()
     closed = await store.get_position(position.id)
     assert closed.state is S.CLOSED
     assert closed.exit_reason == ExitReason.TAKE_PROFIT
@@ -158,7 +149,7 @@ async def test_crash_during_adjustment_is_reprotected(
         )
     assert fake.open_lists() == []  # the position is unprotected on the exchange
     assert (await store.get_position(position.id)).state is S.ADJUSTING
-    await (await _restart(api, store, minutes=5)).reconcile_all()
+    await _restart(api, store, minutes=5).reconcile_all()
     recovered = await store.get_position(position.id)
     assert recovered.state is S.PROTECTED
     assert [ol.list_client_order_id for ol in fake.open_lists()] == [recovered.protection_list_id]
@@ -172,7 +163,7 @@ async def test_protection_expired_while_offline(
         profile="mod", entry=ENTRY, policy=POLICY, decision_id=DECISION
     )
     fake.expire_list_legs(order_ids("mod", DECISION).list_id, "EXECUTION_RULE_PRICE_RANGE_EXCEEDED")
-    await (await _restart(api, store)).reconcile_all()
+    await _restart(api, store).reconcile_all()
     assert (await store.get_position(position.id)).state is S.PROTECTED
     assert len(fake.open_lists()) == 1
 
@@ -184,7 +175,7 @@ async def test_repeated_restarts_are_idempotent(
         profile="mod", entry=ENTRY, policy=POLICY, decision_id=DECISION
     )
     for _ in range(3):
-        report = await (await _restart(api, store)).reconcile_all()
+        report = await _restart(api, store).reconcile_all()
         assert report.transitions == []
     assert len(fake.lists) == 1
     assert len(fake.calls("POST", "/api/v3/orderList/oco")) == 0

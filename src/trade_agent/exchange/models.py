@@ -191,31 +191,3 @@ class Trade(_Model):
     time: int
     is_buyer: bool = Field(alias="isBuyer")
     is_maker: bool = Field(alias="isMaker")
-
-
-class CommissionComponent(_Model):
-    maker: Decimal = Decimal(0)
-    taker: Decimal = Decimal(0)
-
-
-class CommissionRates(_Model):
-    """Account fees for a symbol (``GET /api/v3/account/commission``)."""
-
-    symbol: str
-    standard: CommissionComponent = Field(alias="standardCommission")
-    special: CommissionComponent | None = Field(default=None, alias="specialCommission")
-    tax: CommissionComponent | None = Field(default=None, alias="taxCommission")
-
-    def _total(self, side: str) -> Decimal:
-        parts = (self.standard, self.special, self.tax)
-        return sum((getattr(part, side) for part in parts if part is not None), Decimal(0))
-
-    @property
-    def maker_rate(self) -> Decimal:
-        """Total fee of *maker* orders (standard + special + tax), without the BNB discount."""
-        return self._total("maker")
-
-    @property
-    def taker_rate(self) -> Decimal:
-        """Total fee of *taker* orders (standard + special + tax), without the BNB discount."""
-        return self._total("taker")

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 from trade_agent.research.config import DigestConfig
 from trade_agent.research.llm import ResearchFindings
-from trade_agent.research.models import CandidateContext, MarketMetrics, StoredNews
+from trade_agent.research.models import CandidateContext, MarketMetrics, Severity, StoredNews
 
 
 def untrusted(text: str) -> str:
@@ -109,7 +109,7 @@ def analyst_input(
 def research_input(
     *, as_of: datetime, candidates: Sequence[CandidateContext], news: Sequence[StoredNews]
 ) -> str:
-    critical = [n for n in news if n.severity is not None and n.severity.value == "critical"]
+    critical = [n for n in news if n.severity is Severity.CRITICAL]
     return "\n\n".join(
         [
             f"<as_of>{as_of:%Y-%m-%d %H:%M}Z</as_of>",

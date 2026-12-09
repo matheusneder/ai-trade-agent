@@ -9,7 +9,7 @@ import pytest
 from lab.paper import CANDIDATES, PaperPortfolio, replay
 
 from tests.support.local_profiles import local_config
-from tests.unit.strategy.test_portfolio_and_exits import CONFIG, _candidate
+from tests.support.strategy import CONFIG, candidate_for
 from trade_agent.risk.conditions import PreTradeConfig, StopConditions
 from trade_agent.strategy.portfolio import Candidate, MarketOpinion
 
@@ -29,7 +29,7 @@ def account(pure: bool, **risk: object) -> PaperPortfolio:
 
 def test_independent_accounts_veto_and_gap_costs() -> None:
     ta, llm = account(True), account(False)
-    candidate = _candidate(
+    candidate = candidate_for(
         "SOLUSDT", opinion=MarketOpinion(sentiment=D(1), confidence=D(1), veto=True)
     )
     ta.decision("conservador", [candidate], D(".5"), NOW)
@@ -44,10 +44,10 @@ def test_independent_accounts_veto_and_gap_costs() -> None:
 
 def test_aggregate_limit_and_trailing_exit() -> None:
     limited = account(True, max_portfolio_exposure_pct=0.01)
-    limited.decision("conservador", [_candidate("SOLUSDT")], D(1), NOW)
+    limited.decision("conservador", [candidate_for("SOLUSDT")], D(1), NOW)
     assert not limited.positions and limited.rejections
     portfolio = account(True)
-    portfolio.decision("conservador", [_candidate("SOLUSDT")], D(1), NOW)
+    portfolio.decision("conservador", [candidate_for("SOLUSDT")], D(1), NOW)
     portfolio.quote("SOLUSDT", D(104), D(104), NOW + timedelta(minutes=1))
     portfolio.quote("SOLUSDT", D(102), D(102), NOW + timedelta(minutes=2))
     assert portfolio.trades[0]["reason"] == "take_profit"
@@ -59,7 +59,7 @@ def test_replay_schema_and_chronology(tmp_path: Path) -> None:
         "kind": "decision",
         "at": NOW.isoformat(),
         "profile": "conservador",
-        "candidates": CANDIDATES.dump_python([_candidate("SOLUSDT")], mode="json"),
+        "candidates": CANDIDATES.dump_python([candidate_for("SOLUSDT")], mode="json"),
         "exposure_multiplier": "1",
     }
     tape.write_text(json.dumps(event), encoding="utf-8")
@@ -87,7 +87,7 @@ def _local_account(**overrides: object) -> PaperPortfolio:
 
 
 def _local_candidate(symbol: str = "SOLUSDT", **signal: Any) -> Candidate:
-    candidate = _candidate(symbol, setup="pair_pullback", stop_pct=0.03)
+    candidate = candidate_for(symbol, setup="pair_pullback", stop_pct=0.03)
     return replace(candidate, signal=replace(candidate.signal, **signal))
 
 
@@ -185,19 +185,17 @@ def test_a_lead_profile_with_the_analyst_replays_its_approval_and_its_veto() -> 
 
 def test_the_scope_pauses_a_local_profile_after_its_stops() -> None:
     account = _local_account(risk={"daily_loss_pct": None})
-    stops = 0
     for k, symbol in enumerate(("SOLUSDT", "ETHUSDT", "ADAUSDT")):
         at = NOW + timedelta(hours=k)
         account.decision("local", [_local_candidate(symbol)], D(1), at)
         account.quote(symbol, D("96.9"), D("96.9"), at + timedelta(minutes=30))  # the stop
-        stops += 1
-    assert [t["reason"] for t in account.trades] == ["stop"] * stops
+    assert [t["reason"] for t in account.trades] == ["stop"] * 3
     account.decision("local", [_local_candidate("XRPUSDT")], D(1), NOW + timedelta(hours=4))
     assert not account.positions
     assert account.rejections[-1] == {"symbol": "XRPUSDT", "reason": "perdas seguidas do perfil"}
     # an account without the profile ignores its decisions
     other = _local_account()
-    other.decision("conservador", [_candidate("SOLUSDT")], D(1), NOW)
+    other.decision("conservador", [candidate_for("SOLUSDT")], D(1), NOW)
     assert not other.positions
 
 

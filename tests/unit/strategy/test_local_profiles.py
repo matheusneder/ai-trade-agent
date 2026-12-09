@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from tests.support.local_profiles import local_config, local_profile, raw_config
-from tests.unit.strategy.test_portfolio_and_exits import CONSERVATIVE, _candidate
+from tests.support.strategy import CONSERVATIVE, candidate_for
 from trade_agent.app import scope_specs
 from trade_agent.execution.orders import TakeProfitMode
 from trade_agent.market.universe import Tier
@@ -215,7 +215,7 @@ def _local_plan(profile_overrides: dict[str, Any] | None = None, **kw: Any):  # 
 
 
 def test_local_sizing_uses_the_profiles_cost_and_its_net_target() -> None:
-    candidate = _candidate("SOLUSDT", setup="pair_pullback", stop_pct=0.03, price="100")
+    candidate = candidate_for("SOLUSDT", setup="pair_pullback", stop_pct=0.03, price="100")
     (idea,) = _local_plan(candidates=[candidate], execution_cost_pct=D(5)).ideas
     # 100 × 0.5% ÷ (3% + 0.3%) ≈ 15.15 USDT, the example of the specification
     assert idea.notional == pytest.approx(D("15.15"), abs=D("0.2"))
@@ -224,8 +224,8 @@ def test_local_sizing_uses_the_profiles_cost_and_its_net_target() -> None:
 
 
 def test_a_stale_signal_is_not_bought() -> None:
-    signal = replace(_candidate("SOLUSDT").signal, max_entry_price=99.5)
-    stale = replace(_candidate("SOLUSDT", price="100"), signal=signal)
+    signal = replace(candidate_for("SOLUSDT").signal, max_entry_price=99.5)
+    stale = replace(candidate_for("SOLUSDT", price="100"), signal=signal)
     plan = _local_plan(candidates=[stale])
     assert plan.ideas == ()
     assert plan.rejections == (("SOLUSDT", "preço já avançou além do limite do sinal"),)
@@ -236,7 +236,7 @@ def test_a_stale_signal_is_not_bought() -> None:
 def test_the_open_initial_risk_of_the_profile_is_capped() -> None:
     held = Holding("local", "ETHUSDT", Tier.CORE, D(15), risk=D("0.6"))
     other = Holding("conservador", "BNBUSDT", Tier.CORE, D(500), risk=D(50))
-    first, second = _candidate("SOLUSDT", stop_pct=0.03), _candidate("ADAUSDT", stop_pct=0.03)
+    first, second = candidate_for("SOLUSDT", stop_pct=0.03), candidate_for("ADAUSDT", stop_pct=0.03)
     plan = _local_plan(candidates=[first, second], holdings=[held, other])
     # 1% of 100 USDT: 0.6 already open, a new entry risks 0.5
     assert plan.ideas == ()
@@ -246,8 +246,8 @@ def test_the_open_initial_risk_of_the_profile_is_capped() -> None:
 
 
 def test_a_range_target_comes_from_the_signal() -> None:
-    signal = replace(_candidate("SOLUSDT").signal, setup="pair_range", target_pct=0.025)
-    candidate = replace(_candidate("SOLUSDT"), signal=signal)
+    signal = replace(candidate_for("SOLUSDT").signal, setup="pair_range", target_pct=0.025)
+    candidate = replace(candidate_for("SOLUSDT"), signal=signal)
     overrides = {"protection": {"take_profit": {"activation_r": None, "signal_target": True}}}
     (idea,) = _local_plan(overrides, candidates=[candidate]).ideas
     assert idea.policy.take_profit_pct == D("2.5")

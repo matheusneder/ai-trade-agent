@@ -81,9 +81,6 @@ class Signal:
     local_regime: str | None = None
     """Pair-local families: the pair's own trend reading (``alta``, ``baixa``, ``lateral``)."""
 
-    def is_entry(self, min_score: float) -> bool:
-        return self.setup is not None and self.score >= min_score
-
 
 @dataclass(frozen=True, slots=True)
 class Regime:

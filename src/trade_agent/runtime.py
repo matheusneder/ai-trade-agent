@@ -153,9 +153,8 @@ class AgentRuntime:
                 stop.set()  # the periodic tasks finish the current cycle and exit
                 if consumer is not None:
                     consumer.cancel()
-                await asyncio.gather(
-                    *periodic, *([consumer] if consumer else []), return_exceptions=True
-                )
+                    periodic.append(consumer)
+                await asyncio.gather(*periodic, return_exceptions=True)
                 try:
                     await self.store.record_event("agent.stopped", Severity.INFO)
                 except DATABASE_UNAVAILABLE as exc:

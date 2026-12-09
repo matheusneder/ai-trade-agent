@@ -38,7 +38,6 @@ from trade_agent.strategy.profiles import load_strategy_config
 OUTPUT = Path(__file__).resolve().parents[1] / "deploy" / "signoz" / "dashboards"
 CONFIG = Path(__file__).resolve().parents[1] / "config" / "profiles.yaml"
 SCHEMA_VERSION = "v6"
-GRID_COLUMNS = 12
 TAGS = [{"key": "projeto", "value": "trade-agent"}]
 RED, YELLOW = "#F24769", "#FFCD56"
 # Series colors that stay apart from each other, also with the common color vision deficiencies
@@ -1698,7 +1697,8 @@ def apply(http: httpx.Client, boards: dict[str, Json]) -> None:
             print(f"criado: {name} ({created.get('id', '?')})")
 
 
-def _queries(panel: Json) -> list[tuple[str, Json]]:
+def _query(panel: Json) -> tuple[str, Json]:
+    """The panel's request type and its composite query, as ``/api/v5/query_range`` takes them."""
     (query,) = panel["spec"]["queries"]
     plugin = query["spec"]["plugin"]
     if plugin["kind"] == "signoz/CompositeQuery":
@@ -1707,7 +1707,7 @@ def _queries(panel: Json) -> list[tuple[str, Json]]:
         envelopes = [{"type": "clickhouse_sql", "spec": plugin["spec"]}]
     else:
         envelopes = [{"type": "builder_query", "spec": plugin["spec"]}]
-    return [(query["kind"], {"queries": envelopes})]
+    return query["kind"], {"queries": envelopes}
 
 
 def _summary(data: Any) -> str:
@@ -1734,21 +1734,21 @@ def check(http: httpx.Client, boards: dict[str, Json], *, hours: float = 24) -> 
         print(f"== {board['spec']['display']['name']}")
         for panel in board["spec"]["panels"].values():
             title = panel["spec"]["display"]["name"]
-            for request, composite in _queries(panel):
-                body = {
-                    "schemaVersion": "v1",
-                    "start": start,
-                    "end": end,
-                    "requestType": request,
-                    "compositeQuery": composite,
-                }
-                try:
-                    found = _summary(_data(http.post("/api/v5/query_range", json=body)))
-                except RuntimeError as exc:
-                    found = f"ERRO {exc}"
-                if found.startswith("ERRO") or found.strip("0+") == "":
-                    empty += 1
-                print(f"  {found:>8}  {title}")
+            request, composite = _query(panel)
+            body = {
+                "schemaVersion": "v1",
+                "start": start,
+                "end": end,
+                "requestType": request,
+                "compositeQuery": composite,
+            }
+            try:
+                found = _summary(_data(http.post("/api/v5/query_range", json=body)))
+            except RuntimeError as exc:
+                found = f"ERRO {exc}"
+            if found.startswith("ERRO") or found.strip("0+") == "":
+                empty += 1
+            print(f"  {found:>8}  {title}")
     return empty
 
 

@@ -21,7 +21,6 @@ from trade_agent.risk.conditions import (
 from trade_agent.risk.guard import (
     Hit,
     PreTradeContext,
-    RiskSnapshot,
     evaluate,
     pre_trade_violations,
 )
@@ -113,13 +112,9 @@ def test_escalation_rules() -> None:
 
 
 # ============================================================================ triggers
-def _snapshot(**overrides: Any) -> RiskSnapshot:
-    return snapshot(**overrides)
-
-
 def test_calm_snapshot_triggers_nothing() -> None:
-    assert evaluate(CONDITIONS, _snapshot()) == []
-    missing = _snapshot(btc_change_1h=None, quote_deviation=None, fear_greed=None)
+    assert evaluate(CONDITIONS, snapshot()) == []
+    missing = snapshot(btc_change_1h=None, quote_deviation=None, fear_greed=None)
     assert evaluate(CONDITIONS, missing) == []
 
 
@@ -127,16 +122,16 @@ def test_calm_snapshot_triggers_nothing() -> None:
 def test_each_trigger_fires_its_action(
     condition: str, scope: str, overrides: dict[str, Any], action: Action
 ) -> None:
-    hits = evaluate(CONDITIONS, _snapshot(**overrides))
+    hits = evaluate(CONDITIONS, snapshot(**overrides))
     assert [(h.scope, h.condition, h.action) for h in hits] == [(scope, condition, action)]
     assert condition in hits[0].reason
 
 
 def test_thresholds_are_inclusive_and_directional() -> None:
-    assert evaluate(CONDITIONS, _snapshot(btc_change_1h=-0.059)) == []
-    assert evaluate(CONDITIONS, _snapshot(btc_change_1h=0.08)) == []  # a rise does not pause
-    assert evaluate(CONDITIONS, _snapshot(fear_greed=10)) == []
-    assert evaluate(CONDITIONS, _snapshot(consecutive_losses=3)) == []
+    assert evaluate(CONDITIONS, snapshot(btc_change_1h=-0.059)) == []
+    assert evaluate(CONDITIONS, snapshot(btc_change_1h=0.08)) == []  # a rise does not pause
+    assert evaluate(CONDITIONS, snapshot(fear_greed=10)) == []
+    assert evaluate(CONDITIONS, snapshot(consecutive_losses=3)) == []
     rally = CONDITIONS.model_copy(
         update={
             "global_": CONDITIONS.global_.model_copy(
@@ -149,7 +144,7 @@ def test_thresholds_are_inclusive_and_directional() -> None:
             )
         }
     )
-    hits = evaluate(rally, _snapshot(btc_change_1h=0.05, equity=D(1200), peak_equity=D(1200)))
+    hits = evaluate(rally, snapshot(btc_change_1h=0.05, equity=D(1200), peak_equity=D(1200)))
     assert {h.condition for h in hits} == {"btc_move_1h_pct", "profit_target_pct"}
 
 
@@ -162,15 +157,14 @@ def test_profile_triggers_and_zero_capital() -> None:
             }
         }
     )
-    snapshot = _snapshot(profile_consecutive_losses={"conservador": 3})
-    (hit,) = evaluate(conditions, snapshot)
+    (hit,) = evaluate(conditions, snapshot(profile_consecutive_losses={"conservador": 3}))
     assert (hit.scope, hit.action, hit.threshold) == ("conservador", Action.HALT, 3)
     assert Hit(GLOBAL, "x", Action.PAUSE, 1.0, None).reason == "x: 1"
 
 
 def test_a_trigger_acts_again_only_one_limit_worse() -> None:
     def hit(**overrides: Any) -> Hit:
-        (found,) = evaluate(CONDITIONS, _snapshot(**overrides))
+        (found,) = evaluate(CONDITIONS, snapshot(**overrides))
         return found
 
     assert hit(consecutive_losses=8).worsened(4) and not hit(consecutive_losses=7).worsened(4)

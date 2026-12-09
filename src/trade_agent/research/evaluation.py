@@ -307,14 +307,10 @@ async def run_eval(
         except BudgetExceededError:
             skipped = tuple(c.id for c in cases[index:])
             return EvalReport(tuple(outcomes), budget_usd, skipped)
-        except LlmOutputError as exc:
-            outcomes.append(
-                CaseOutcome(case.id, case.critical, False, (), ledger.total - before, str(exc))
-            )
-            continue
         except LlmError as exc:
+            schema_ok = not isinstance(exc, LlmOutputError)
             outcomes.append(
-                CaseOutcome(case.id, case.critical, True, (), ledger.total - before, str(exc))
+                CaseOutcome(case.id, case.critical, schema_ok, (), ledger.total - before, str(exc))
             )
             continue
         outcomes.append(

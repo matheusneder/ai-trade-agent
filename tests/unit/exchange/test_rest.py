@@ -53,9 +53,7 @@ async def test_public_request_builds_query_and_tracks_usage(
     router: respx.MockRouter, client: BinanceRestClient
 ) -> None:
     route = router.get("/api/v3/depth").respond(
-        200,
-        json={"lastUpdateId": 1},
-        headers={"X-MBX-USED-WEIGHT-1M": "12", "x-mbx-order-count-10s": "3"},
+        200, json={"lastUpdateId": 1}, headers={"X-MBX-USED-WEIGHT-1M": "12"}
     )
     data = await client.public("GET", "/api/v3/depth", {"symbol": "BTCUSDT", "limit": 5})
     assert data == {"lastUpdateId": 1}
@@ -63,8 +61,6 @@ async def test_public_request_builds_query_and_tracks_usage(
     assert request.url.query == b"symbol=BTCUSDT&limit=5"
     assert "X-MBX-APIKEY" not in request.headers
     assert client.usage.used_weight_1m == 12
-    assert client.usage.order_count_10s == 3
-    assert client.usage.order_count_1d is None
 
 
 async def test_public_request_without_params(
@@ -314,9 +310,8 @@ async def test_ambiguous_transport_errors_are_unknown_status(
 
 def test_usage_ignores_invalid_header_values() -> None:
     usage = RateLimitUsage(used_weight_1m=5)
-    usage.update(httpx.Headers({"x-mbx-used-weight-1m": "abc", "x-mbx-order-count-1d": "9"}))
+    usage.update(httpx.Headers({"x-mbx-used-weight-1m": "abc"}))
     assert usage.used_weight_1m == 5
-    assert usage.order_count_1d == 9
 
 
 async def test_injected_http_client_is_not_closed() -> None:

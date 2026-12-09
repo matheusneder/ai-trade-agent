@@ -167,7 +167,7 @@ async def _evaluate(
 ) -> int:
     cases = load_cases(args.cases)
     if args.case:
-        cases = [c for c in cases if c.id in set(args.case)]
+        cases = [c for c in cases if c.id in args.case]
     if args.limit is not None:
         cases = cases[: args.limit]
     if not cases:

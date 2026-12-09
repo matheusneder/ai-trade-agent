@@ -20,7 +20,6 @@ from playwright.sync_api import ConsoleMessage, Locator, Page, Request, Response
 from scripts.grafana_dashboards import build
 
 BOARDS: dict[str, dict[str, Any]] = {board["uid"]: board for board in build().values()}
-POSTGRES_UIDS = [uid for uid in BOARDS if uid != "ta-logs"]
 NO_DATA = "No data"
 # Grafana 13.3 reads the user's page history from its user storage; a user with no history
 # yet gets 404 (the expected "not found", not a failure of the dashboards)

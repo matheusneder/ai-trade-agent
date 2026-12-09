@@ -17,10 +17,9 @@ from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.exchange.errors import BinanceError
 from trade_agent.exchange.models import BookTicker, Ticker24h
 from trade_agent.exchange.rules import SymbolRules
+from trade_agent.execution.orders import BIPS
 
 log = structlog.get_logger(__name__)
-
-BIPS = Decimal(10_000)
 
 # Base assets that make no sense to trade against USDT (stablecoins, fiat currencies).
 STABLE_OR_FIAT = frozenset(
@@ -76,9 +75,6 @@ class Universe:
 
     def by_symbol(self) -> dict[str, UniverseMember]:
         return {m.symbol: m for m in self.members}
-
-    def symbols(self, tiers: frozenset[Tier] | None = None) -> list[str]:
-        return [m.symbol for m in self.members if tiers is None or m.tier in tiers]
 
 
 def _spread_bps(book: BookTicker | None) -> Decimal | None:
@@ -160,13 +156,12 @@ def select_universe(
             tier = Tier.CORE
         else:
             rank += 1
-            tier = (
-                Tier.LARGE
-                if rank <= config.large_rank
-                else Tier.MID
-                if rank <= config.mid_rank
-                else Tier.SMALL
-            )
+            if rank <= config.large_rank:
+                tier = Tier.LARGE
+            elif rank <= config.mid_rank:
+                tier = Tier.MID
+            else:
+                tier = Tier.SMALL
         members.append(
             UniverseMember(
                 symbol=symbol,

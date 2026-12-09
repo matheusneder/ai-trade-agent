@@ -5,16 +5,13 @@ import pytest
 
 from tests.support.clients import fake_api
 from tests.support.database import fresh_database, postgres_container_url
+from tests.support.execution import no_sleep
 from tests.support.fake_binance import FakeBinance
 from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.execution.gateway import ExecutionGateway
 from trade_agent.execution.service import PositionService, RulesCache
 from trade_agent.persistence.db import Database
 from trade_agent.persistence.store import Store
-
-
-async def no_sleep(_: float) -> None:
-    return None
 
 
 @pytest.fixture

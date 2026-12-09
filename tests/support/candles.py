@@ -45,14 +45,17 @@ def ohlcv(
 
 def raw_klines(frame: pd.DataFrame) -> list[list[Any]]:
     """Converts the synthetic DataFrame into the raw ``/api/v3/klines`` format."""
-    columns = [frame[c].tolist() for c in ("open_time", "open", "high", "low", "close", "volume")]
-    tail = [frame[c].tolist() for c in ("close_time", "quote_volume")]
+    names = ("open_time", "open", "high", "low", "close", "volume", "close_time", "quote_volume")
     return [
         [int(ot), str(o), str(h), str(lo), str(c), str(v), int(ct), str(qv), 10, "0", "0", "0"]
-        for (ot, o, h, lo, c, v), (ct, qv) in zip(
-            zip(*columns, strict=True), zip(*tail, strict=True), strict=True
-        )
+        for ot, o, h, lo, c, v, ct, qv in zip(*(frame[n].tolist() for n in names), strict=True)
     ]
+
+
+def klines_1m(closes: list[float]) -> list[list[Any]]:
+    """Raw 1m klines from time 0 with only the closes set (the other prices are zero)."""
+    return [[i * 60_000, "0", "0", "0", str(c), "1", i * 60_000 + 59_999, "1", 1, "0", "0", "0"]
+            for i, c in enumerate(closes)]  # fmt: skip
 
 
 def uptrend_with_pullback(n: int = 320) -> pd.DataFrame:

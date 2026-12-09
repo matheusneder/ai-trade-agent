@@ -1,7 +1,7 @@
 """Risk Guard and monitor with PostgreSQL and simulated Binance (Phase 5 exit criterion)."""
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
+from tests.support.candles import klines_1m
 from tests.support.fake_binance import FakeBinance
-from tests.support.risk import CONDITIONS, NOW, POLICY, TRIGGERS, closed_position, snapshot
+from tests.support.risk import CONDITIONS, NOW, POLICY, TRIGGERS, Clock, closed_position, snapshot
 from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.exchange.rest import CallHealth
 from trade_agent.execution.orders import EntryOrder
@@ -25,14 +26,6 @@ from trade_agent.strategy.profiles import ScopeRiskConfig, StrategyConfig, load_
 
 D = Decimal
 PROFILES = load_strategy_config(Path(__file__).parents[2] / "fixtures" / "profiles.yaml")
-
-
-class Clock:
-    def __init__(self, now: datetime) -> None:
-        self.now = now
-
-    def __call__(self) -> datetime:
-        return self.now
 
 
 def _guard(store: Store, clock: Clock, alerts: list[tuple[Severity, str]]) -> RiskGuard:
@@ -213,16 +206,11 @@ async def test_manual_commands(store: Store) -> None:
 
 
 # ============================================================================ monitor
-def _klines(closes: list[float]) -> list[list[Any]]:
-    return [[i * 60_000, "0", "0", "0", str(c), "1", i * 60_000 + 59_999, "1", 1, "0", "0", "0"]
-            for i, c in enumerate(closes)]  # fmt: skip
-
-
 async def test_monitor_snapshot(
     store: Store, api: BinanceSpotApi, fake: FakeBinance, service: PositionService
 ) -> None:
     fake.prices.update({"USDCUSDT": D("1.02"), "FDUSDUSDT": D("1.04")})
-    fake.candles[("BTCUSDT", "1m")] = _klines([60000.0] + [60500.0] * 59 + [57000.0])
+    fake.candles[("BTCUSDT", "1m")] = klines_1m([60000.0] + [60500.0] * 59 + [57000.0])
     midnight = NOW.replace(hour=0)
     await closed_position(store, profile="con", pnl="5", closed_at=midnight - timedelta(hours=2))
     await closed_position(store, profile="mod", pnl="-2", closed_at=midnight + timedelta(hours=1))
@@ -294,7 +282,7 @@ async def test_four_losses_of_a_flow_test_pause_no_profile(
     def streak(snapshot: RiskSnapshot) -> list[str]:
         return [h.scope for h in evaluate(CONDITIONS, snapshot) if h.condition == STREAK]
 
-    fake.candles[("BTCUSDT", "1m")] = _klines([60000.0] * 61)
+    fake.candles[("BTCUSDT", "1m")] = klines_1m([60000.0] * 61)
     for hour in range(4):
         await closed_position(store, profile="mod", pnl="-1", closed_at=NOW - timedelta(hours=hour))
     counted = await RiskMonitor(
@@ -319,7 +307,7 @@ async def test_four_losses_of_a_flow_test_pause_no_profile(
 async def test_monitor_rebases_marks_when_managed_capital_changes(
     store: Store, api: BinanceSpotApi, fake: FakeBinance
 ) -> None:
-    fake.candles[("BTCUSDT", "1m")] = _klines([60000.0] * 61)
+    fake.candles[("BTCUSDT", "1m")] = klines_1m([60000.0] * 61)
 
     async def reading(capital: int, *, days: int = 0) -> tuple[RiskSnapshot, list[Any]]:
         monitor = RiskMonitor(
@@ -364,11 +352,11 @@ async def test_monitor_rebases_marks_when_managed_capital_changes(
 async def test_monitor_without_market_references(
     store: Store, api: BinanceSpotApi, fake: FakeBinance
 ) -> None:
-    fake.candles[("BTCUSDT", "1m")] = _klines([60000.0] * 10)  # fewer than 61 candles
+    fake.candles[("BTCUSDT", "1m")] = klines_1m([60000.0] * 10)  # fewer than 61 candles
     monitor = RiskMonitor(api=api, store=store, strategy=PROFILES, health=CallHealth())
     reading = await monitor.snapshot()
     assert reading.btc_change_1h is None and reading.quote_deviation is None
-    fake.candles[("BTCUSDT", "1m")] = _klines([0.0] * 61)
+    fake.candles[("BTCUSDT", "1m")] = klines_1m([0.0] * 61)
     assert (await monitor.snapshot()).btc_change_1h is None
     assert quote_deviation({}) is None
 

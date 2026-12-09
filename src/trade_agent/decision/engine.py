@@ -329,7 +329,7 @@ class CycleReport:
     research: str
     opened: tuple[str, ...] = ()
     exits: tuple[tuple[str, str], ...] = ()
-    rejected: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    rejected: tuple[tuple[str, str], ...] = ()
     setups: int = 0
     stop_noise: tuple[str, ...] = ()
     """Symbols whose setup only the stop-noise filter removed (D-039)."""
@@ -428,18 +428,17 @@ class DecisionEngine:
             return await self._local_signals(members, profile, now_ms)
         # The lab's history: with fewer candles the EMA 200 still leans on its seed (D-040).
         limit = self._features.history
-        frames = {
-            BENCHMARK: await self._candles.fetch(
-                BENCHMARK, profile.timeframe, limit=limit, now_ms=now_ms
-            )
-        }
-        benchmark = frames[BENCHMARK]["close"]
-        regime = self._regime(frames[BENCHMARK])
+        benchmark_frame = await self._candles.fetch(
+            BENCHMARK, profile.timeframe, limit=limit, now_ms=now_ms
+        )
+        benchmark = benchmark_frame["close"]
+        regime = self._regime(benchmark_frame)
         params = profile.signal_params()
         signals: dict[str, Signal] = {}
         for member in members:
-            frame = frames.get(member.symbol)
-            if frame is None:
+            if member.symbol == BENCHMARK:
+                frame = benchmark_frame
+            else:
                 frame = await self._candles.fetch(
                     member.symbol, profile.timeframe, limit=limit, now_ms=now_ms
                 )
@@ -704,8 +703,8 @@ class DecisionEngine:
         log.info("decision.cycle", **report.summary())
         if (opened or exits) and self._notify is not None:
             prefix = "[simulação] " if self._dry_run else ""
-            lines = [f"{prefix}{name}: entradas {opened or '—'}; saídas {exits or '—'}"]
-            await self._notify(Severity.INFO, "\n".join(lines))
+            text = f"{prefix}{name}: entradas {opened or '—'}; saídas {exits or '—'}"
+            await self._notify(Severity.INFO, text)
         return report
 
     def _lead_summary(self, profile: ProfileConfig) -> dict[str, object] | None:

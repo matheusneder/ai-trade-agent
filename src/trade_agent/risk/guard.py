@@ -125,8 +125,8 @@ def _reached(trigger: Trigger, value: float, *, below: bool) -> bool:
     return value <= trigger.value if trigger.value < 0 else value >= trigger.value
 
 
-def _scaled(value: float | None, factor: float = 100) -> float | None:
-    return None if value is None else value * factor
+def _scaled(value: float | None) -> float | None:
+    return None if value is None else value * 100
 
 
 def evaluate(conditions: StopConditions, s: RiskSnapshot) -> list[Hit]:
@@ -142,7 +142,7 @@ def evaluate(conditions: StopConditions, s: RiskSnapshot) -> list[Hit]:
         (GLOBAL, "btc_move_1h_pct", g.btc_move_1h_pct, _scaled(s.btc_change_1h), False),
         (GLOBAL, "quote_depeg_pct", g.quote_depeg_pct, _scaled(s.quote_deviation), False),
         (GLOBAL, "fear_greed_below", g.fear_greed_below,
-         _scaled(None if s.fear_greed is None else float(s.fear_greed), 1), True),
+         None if s.fear_greed is None else float(s.fear_greed), True),
         (GLOBAL, "api_error_rate_5m", g.api_error_rate_5m, s.api_error_rate, False),
         (GLOBAL, "reconcile_mismatch", g.reconcile_mismatch, float(s.reconcile_anomalies), False),
         (GLOBAL, "profit_target_pct", g.profit_target_pct,
