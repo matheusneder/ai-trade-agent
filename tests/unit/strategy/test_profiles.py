@@ -1,13 +1,12 @@
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import pytest
-import yaml
 from pydantic import ValidationError
 
+from tests.support.local_profiles import raw_config
 from trade_agent.execution.orders import StopMode, TakeProfitMode
 from trade_agent.market.universe import Tier
 from trade_agent.risk.conditions import load_stop_conditions
@@ -18,11 +17,6 @@ from trade_agent.strategy.profiles import StrategyConfig, load_strategy_config
 D = Decimal
 CONFIG_FILE = Path(__file__).parents[2] / "fixtures" / "profiles.yaml"
 REPOSITORY_FILE = Path(__file__).parents[3] / "config" / "profiles.yaml"
-
-
-def _raw() -> dict[str, Any]:
-    data: dict[str, Any] = yaml.safe_load(CONFIG_FILE.read_text(encoding="utf-8"))
-    return data
 
 
 def test_repository_profiles_are_valid_and_within_exchange_limits() -> None:
@@ -134,7 +128,7 @@ def test_take_profit_activation_is_fixed_by_default() -> None:
 
 
 def test_take_profit_activation_from_atr_is_clipped() -> None:
-    data = _raw()
+    data = raw_config()
     data["profiles"]["conservador"]["protection"]["take_profit"].update(
         {"activation_pct": 7, "activation_atr_mult": 5, "activation_max_pct": 16}
     )
@@ -158,7 +152,7 @@ def test_trailing_stop_policy_and_distance() -> None:
 
 
 def test_signal_params_overrides() -> None:
-    data = _raw()
+    data = raw_config()
     data["profiles"]["moderado"]["signals"] = {
         "adx_min": 25,
         "rsi_pullback_max": 40,
@@ -181,7 +175,7 @@ def test_fixed_stop_drives_signal_atr_multiple_and_cap() -> None:
 
 
 def test_break_even_intrabar_needs_the_trigger() -> None:
-    data = _raw()
+    data = raw_config()
     protection = data["profiles"]["conservador"]["protection"]
 
     def loaded() -> bool:
@@ -197,7 +191,7 @@ def test_break_even_intrabar_needs_the_trigger() -> None:
 
 
 def test_max_holding_formats() -> None:
-    data = _raw()
+    data = raw_config()
     data["profiles"]["moderado"]["protection"]["max_holding"] = "36h"
     assert StrategyConfig.model_validate(data).profiles[
         "moderado"
@@ -254,7 +248,7 @@ def test_max_holding_formats() -> None:
     ],
 )
 def test_invalid_configurations(path: tuple[str, ...], value: object, message: str) -> None:
-    data = _raw()
+    data = raw_config()
     node = data
     for key in path[:-1]:
         node = node[key]

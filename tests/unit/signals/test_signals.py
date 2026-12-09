@@ -155,13 +155,13 @@ def test_min_stop_atr_skips_setups_with_the_stop_inside_the_noise() -> None:
 def test_breakout_requires_uptrend() -> None:
     closes = [100 * math.exp(-0.003 * i) for i in range(300)]
     closes.append(closes[-1] * 1.5)  # strong breakout, but against the trend
-    frame = ohlcv(closes, volumes=[100.0] * 300 + [400.0])
-    last = compute_features(frame).iloc[-1]
+    features = compute_features(ohlcv(closes, volumes=[100.0] * 300 + [400.0]))
+    last = features.iloc[-1]
     assert last["close"] > last["breakout_high"]
     assert last["close"] > last["ema_slow"]
     assert last["vol_rel"] >= SignalParams().vol_rel_min
     assert last["ema_fast"] < last["ema_slow"]
-    assert evaluate(compute_features(frame)).setup is None
+    assert evaluate(features).setup is None
 
 
 def test_downtrend_has_negative_score_and_no_setup() -> None:
@@ -224,10 +224,11 @@ def test_market_regime_reads_the_benchmark_against_its_slow_ema() -> None:
     asset = uptrend_with_pullback()
     falling = downtrend(len(asset))
     falling.index = asset.index
-    regime = market_regime(compute_features(falling))
+    benchmark = compute_features(falling)
+    regime = market_regime(benchmark)
     on_asset = compute_features(asset, benchmark_close=falling["close"])["regime_up"].iloc[-1]
     assert regime is not None and regime.up == bool(on_asset)  # what the setups see
-    last = compute_features(falling).iloc[-1]
+    last = benchmark.iloc[-1]
     assert regime.distance_pct == pytest.approx((last["close"] / last["ema_slow"] - 1) * 100)
     assert market_regime(compute_features(ohlcv(np.linspace(100, 101, 5)))) is None
     assert market_regime(pd.DataFrame(columns=["close", "ema_slow", "regime_up"])) is None

@@ -125,9 +125,7 @@ def test_the_activation_matrix_changes_only_the_activation(tmp_path: Path) -> No
     assert bear.args == ex.BEAR and not bear.alts
 
 
-def test_main_selects_the_review_matrix(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_main_selects_the_review_matrix(capsys: pytest.CaptureFixture[str]) -> None:
     assert ex.main(["--list", "--matrix", "review", "--only", "Rdemo"]) == 0
     listed = capsys.readouterr().out.splitlines()
     assert len(listed) == 4 and all(line.startswith("Rdemo ") for line in listed)

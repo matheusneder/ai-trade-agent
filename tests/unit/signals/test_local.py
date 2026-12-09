@@ -1,7 +1,5 @@
 """Pair-local families (D-044): setups, filters, exits and independence from the benchmark."""
 
-from dataclasses import replace
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -311,5 +309,5 @@ def test_999_candles_decide_like_the_whole_history(
 
 def test_a_recent_listing_with_only_the_warmup_still_evaluates() -> None:
     frame = pair_pullback().iloc[-210:]
-    signal = evaluate_local(_local(frame), replace(PullbackParams()))
+    signal = evaluate_local(_local(frame), PullbackParams())
     assert signal.local_regime in {"alta", "baixa", "lateral"}

@@ -77,14 +77,11 @@ def test_hmac_rejects_empty_secret() -> None:
         HmacSigner("")
 
 
-def _pem(key: Ed25519PrivateKey, passphrase: bytes | None = None) -> bytes:
-    encryption: serialization.KeySerializationEncryption = (
-        serialization.BestAvailableEncryption(passphrase)
-        if passphrase
-        else serialization.NoEncryption()
-    )
+def _pem(key: Ed25519PrivateKey, passphrase: bytes) -> bytes:
     return key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(passphrase),
     )
 
 

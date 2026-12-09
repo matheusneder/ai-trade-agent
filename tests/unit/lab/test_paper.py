@@ -185,13 +185,11 @@ def test_a_lead_profile_with_the_analyst_replays_its_approval_and_its_veto() -> 
 
 def test_the_scope_pauses_a_local_profile_after_its_stops() -> None:
     account = _local_account(risk={"daily_loss_pct": None})
-    stops = 0
     for k, symbol in enumerate(("SOLUSDT", "ETHUSDT", "ADAUSDT")):
         at = NOW + timedelta(hours=k)
         account.decision("local", [_local_candidate(symbol)], D(1), at)
         account.quote(symbol, D("96.9"), D("96.9"), at + timedelta(minutes=30))  # the stop
-        stops += 1
-    assert [t["reason"] for t in account.trades] == ["stop"] * stops
+    assert [t["reason"] for t in account.trades] == ["stop"] * 3
     account.decision("local", [_local_candidate("XRPUSDT")], D(1), NOW + timedelta(hours=4))
     assert not account.positions
     assert account.rejections[-1] == {"symbol": "XRPUSDT", "reason": "perdas seguidas do perfil"}

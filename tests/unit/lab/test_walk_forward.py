@@ -70,7 +70,7 @@ def test_lab_config_from_profile() -> None:
 
 
 def test_strategy_params_atr_take_profit_activation() -> None:
-    data = yaml.safe_load(PROFILES.read_text(encoding="utf-8"))
+    data = raw_config()
     data["profiles"]["conservador"]["protection"]["take_profit"].update(
         {"activation_pct": 7, "activation_atr_mult": 5, "activation_max_pct": 16}
     )
@@ -91,7 +91,7 @@ def test_strategy_params_pre_trade_from_stop_conditions() -> None:
 
 
 def test_strategy_params_intrabar_break_even() -> None:
-    data = yaml.safe_load(PROFILES.read_text(encoding="utf-8"))
+    data = raw_config()
     data["profiles"]["conservador"]["protection"]["break_even_intrabar"] = True
     profile = StrategyConfig.model_validate(data).profiles["conservador"]
     sell = wf.strategy_params(profile)["params"]["sell"]
@@ -100,7 +100,7 @@ def test_strategy_params_intrabar_break_even() -> None:
 
 
 def test_strategy_params_min_stop_atr_and_universe_volume() -> None:
-    data = yaml.safe_load(PROFILES.read_text(encoding="utf-8"))
+    data = raw_config()
     data["profiles"]["conservador"]["signals"] = {"min_stop_atr": 1.5}
     profile = StrategyConfig.model_validate(data).profiles["conservador"]
     buy = wf.strategy_params(profile, min_volume=5e6)["params"]["buy"]
@@ -148,7 +148,7 @@ def test_every_legacy_signal_parameter_reaches_the_strategy() -> None:
         "atr_stop_mult",
         "max_stop_pct",
     }
-    data = yaml.safe_load(PROFILES.read_text(encoding="utf-8"))
+    data = raw_config()
     data["profiles"]["conservador"]["signals"] = LEGACY_VALUES
     profile = StrategyConfig.model_validate(data).profiles["conservador"]
     manifest = json.loads(json.dumps(wf.profile_manifest(profile, Decimal(500))))
@@ -165,9 +165,6 @@ def test_every_local_signal_parameter_reaches_the_strategy(family: str) -> None:
         "pair_volatility_breakout": BreakoutParams,
         "pair_range_reversion": RangeParams,
     }[family]
-    assert {f.name for f in dataclasses.fields(kind)} - {"min_stop_atr", "max_stop_pct"} == set(
-        LOCAL_VALUES[family]
-    )
     assert set(LOCAL_VALUES[family]) == {f.name for f in dataclasses.fields(kind)} - {
         "min_stop_atr",
         "max_stop_pct",
