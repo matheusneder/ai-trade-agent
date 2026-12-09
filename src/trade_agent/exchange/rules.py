@@ -58,8 +58,8 @@ _ABOVE_TRAILING = frozenset(
 )
 
 
-def _dec(value: Any, default: Decimal = ZERO) -> Decimal:
-    return Decimal(str(value)) if value is not None else default
+def _dec(value: Any) -> Decimal:
+    return Decimal(str(value)) if value is not None else ZERO
 
 
 def _snap(value: Decimal, base: Decimal, step: Decimal, rounding: Rounding) -> Decimal:

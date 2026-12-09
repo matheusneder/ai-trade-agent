@@ -283,15 +283,14 @@ class BinanceRestClient:
         started = time.monotonic()
         try:
             response = await self._http.request(method, url, headers=headers)
-        except _NOT_SENT_ERRORS as exc:
-            self.health.record(ok=False)
-            span.set_attribute("error.type", type(exc).__name__)
-            log.debug("rest.request_failed", method=method, path=path, error=type(exc).__name__)
-            raise BinanceConnectionError(f"falha de conexão em {method} {path}: {exc!r}") from exc
         except httpx.TransportError as exc:
             self.health.record(ok=False)
             span.set_attribute("error.type", type(exc).__name__)
             log.debug("rest.request_failed", method=method, path=path, error=type(exc).__name__)
+            if isinstance(exc, _NOT_SENT_ERRORS):
+                raise BinanceConnectionError(
+                    f"falha de conexão em {method} {path}: {exc!r}"
+                ) from exc
             raise BinanceUnknownStatusError(
                 f"resultado desconhecido em {method} {path}: {exc!r}"
             ) from exc

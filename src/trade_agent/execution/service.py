@@ -295,17 +295,18 @@ class PositionService:
 
     async def _on_protected(self, position: Position, verdict: Verdict) -> Position:
         changes: dict[str, Any] = {"state": S.PROTECTED, "protected_qty": verdict.protected_qty}
-        if verdict.entry is not None and position.entry_price is None:
-            changes |= await self._entry_fields(position, verdict.entry)
+        changes |= await self._entry_fields(position, verdict.entry)
         was = position.state
         position = await self.store.update_position(position.id, **changes)
         if was is not S.PROTECTED:
             await self._event("position.protected", Severity.INFO, position)
         return position
 
-    async def _entry_fields(self, position: Position, entry: Order) -> dict[str, Any]:
-        """Records the entry fills. The only writer of ``entry_price``, so a ``None`` there
-        means they are missing (``PARTIAL`` sets ``entry_qty`` alone)."""
+    async def _entry_fields(self, position: Position, entry: Order | None) -> dict[str, Any]:
+        """Records the entry fills, unless already recorded. The only writer of ``entry_price``,
+        so a ``None`` there means they are missing (``PARTIAL`` sets ``entry_qty`` alone)."""
+        if entry is None or position.entry_price is not None:
+            return {}
         trades = await self.api.my_trades(position.symbol, order_id=entry.order_id)
         await self.store.add_fills(trades, position.id)
         summary = summarize_fills(trades)
@@ -325,9 +326,7 @@ class PositionService:
             if parts is not None and parts.leg is Leg.TAKE_PROFIT
             else ExitReason.STOP_LOSS
         )
-        changes: dict[str, Any] = {}
-        if verdict.entry is not None and position.entry_price is None:
-            changes |= await self._entry_fields(position, verdict.entry)
+        changes = await self._entry_fields(position, verdict.entry)
         return await self._finalize_exit(position, exit_leg, reason, changes)
 
     async def _finalize_exit(
@@ -387,8 +386,7 @@ class PositionService:
     # ================================================================== re-protection
     async def _on_unprotected(self, position: Position, verdict: Verdict) -> Position:
         changes: dict[str, Any] = {"state": S.UNPROTECTED}
-        if verdict.entry is not None and position.entry_price is None:
-            changes |= await self._entry_fields(position, verdict.entry)
+        changes |= await self._entry_fields(position, verdict.entry)
         position = await self.store.update_position(position.id, **changes)
         await self._event(
             "position.unprotected", Severity.CRITICAL, position, {"reason": verdict.reason}
@@ -418,10 +416,14 @@ class PositionService:
             return None
         if intent.status is not IntentStatus.CONFIRMED:
             await self.store.set_intent_status(intent.client_id, IntentStatus.CONFIRMED)
-        parts = parse_client_id(intent.client_id)
+        return await self._adopt(position, intent.client_id, snapshot)
+
+    async def _adopt(self, position: Position, list_id: str, snapshot: ListSnapshot) -> Position:
+        """Makes ``list_id`` the position's protection and applies its state."""
+        parts = parse_client_id(list_id)
         position = await self.store.update_position(
             position.id,
-            protection_list_id=intent.client_id,
+            protection_list_id=list_id,
             protection_seq=parts.seq if parts else position.protection_seq,
         )
         return await self._apply(position, assess(snapshot), snapshot)
@@ -544,23 +546,23 @@ class PositionService:
             return position
         rules = await self.rules.get(position.symbol)
         bid = (await self.api.book_ticker(position.symbol)).bid_price
-        free = (await self.api.account()).balance(position.base_asset).total
-        qty = position.protected_qty or position.entry_qty or free
+        balance = (await self.api.account()).balance(position.base_asset).total
+        qty = position.protected_qty or position.entry_qty or balance
         exit_seq = await self._next_seq(position)
         exit_id = order_ids(position.profile, position.decision_id, exit_seq).exit_id
         params = build_market_sell(position.symbol, qty, exit_id, rules, reference_price=bid)
-        list_id = position.protection_list_id
-        kind = IntentKind.CLOSE
         return await self._sell(
             position,
             params,
             reason,
-            kind,
-            send=lambda: self.gateway.close_position(position.symbol, list_id, params),
+            IntentKind.CLOSE,
+            send=lambda: self.gateway.close_position(
+                position.symbol, position.protection_list_id, params
+            ),
         )
 
     async def _sync_exiting(self, position: Position) -> Position:
-        intent = await self._latest_exit_intent(position)
+        intent = await self._latest_intent(position, IntentKind.CLOSE, IntentKind.FAILSAFE)
         if intent is not None:
             order = await self.api.find_order(position.symbol, intent.client_id)
             if order is not None and order.status is OrderStatus.FILLED:
@@ -648,13 +650,7 @@ class PositionService:
             snapshot = await self._snapshot(position.symbol, intent.client_id)
             if snapshot is not None:
                 await self.store.set_intent_status(intent.client_id, IntentStatus.CONFIRMED)
-                parts = parse_client_id(intent.client_id)
-                position = await self.store.update_position(
-                    position.id,
-                    protection_list_id=intent.client_id,
-                    protection_seq=parts.seq if parts else position.protection_seq,
-                )
-                return await self._apply(position, assess(snapshot), snapshot)
+                return await self._adopt(position, intent.client_id, snapshot)
             if self._now() - intent.created_at < self.config.intent_grace:
                 return position
             await self.store.set_intent_status(
@@ -670,16 +666,8 @@ class PositionService:
         parsed = (parse_client_id(intent.client_id) for intent in intents)
         return max([position.protection_seq, *(p.seq for p in parsed if p)]) + 1
 
-    async def _latest_intent(self, position: Position, kind: IntentKind) -> Intent | None:
-        intents = [i for i in await self.store.intents_for(position.id) if i.kind is kind]
-        return intents[-1] if intents else None
-
-    async def _latest_exit_intent(self, position: Position) -> Intent | None:
-        intents = [
-            i
-            for i in await self.store.intents_for(position.id)
-            if i.kind in (IntentKind.CLOSE, IntentKind.FAILSAFE)
-        ]
+    async def _latest_intent(self, position: Position, *kinds: IntentKind) -> Intent | None:
+        intents = [i for i in await self.store.intents_for(position.id) if i.kind in kinds]
         return intents[-1] if intents else None
 
     async def _event(
