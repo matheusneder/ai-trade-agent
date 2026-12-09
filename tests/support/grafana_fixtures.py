@@ -48,9 +48,9 @@ def pytest_itemcollected(item: pytest.Item) -> None:
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Deselects the E2E tests unless the run asked for them (after ``-m`` filtering)."""
-    mine = [item for item in items if HERE in item.path.parents]
     if _targeted(config) or config.option.collectonly:  # collect-only: VS Code's discovery
         return
+    mine = [item for item in items if HERE in item.path.parents]
     skipped = [item for item in mine if item.get_closest_marker("e2e")]
     if skipped:
         config.hook.pytest_deselected(items=skipped)

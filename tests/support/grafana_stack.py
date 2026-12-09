@@ -106,11 +106,6 @@ async def _migrate(url: str) -> None:
         await engine.dispose()
 
 
-def logs(stack: Stack) -> str:
-    env = _env(stack.admin_password, "-", "-")
-    return _compose(stack.project, env, "logs", "--no-color", "--tail", "200")
-
-
 def _env(admin: str, postgres: str, grafana_db: str) -> dict[str, str]:
     return images() | {
         "SMOKE_GRAFANA_ADMIN_PASSWORD": admin,

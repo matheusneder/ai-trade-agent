@@ -441,8 +441,9 @@ class _Simulation:
         asset: Asset,
     ) -> list[_Fill]:
         """One or two fills of ``qty`` at ``price``; buys pay the fee in the base asset."""
-        parts = [qty] if qty <= asset.step * 10 or self.rng.random() < 0.6 else []
-        if not parts:
+        if qty <= asset.step * 10 or self.rng.random() < 0.6:
+            parts = [qty]
+        else:
             first = _q(qty * Decimal(repr(self.rng.uniform(0.3, 0.7))), asset.step)
             parts = [first, qty - first]
         fills = []
@@ -707,7 +708,7 @@ class _Simulation:
                 gaining = price > (item.record.entry_price or price)
                 sold = lead and not outage and held == 0
                 if sold or self.rng.random() < (0.5 if gaining else 0.35):  # or a weak score
-                    price = _q(self.price(item.asset, index) * Decimal("0.9995"), item.asset.tick)
+                    price = _q(price * Decimal("0.9995"), item.asset.tick)
                     exits.append(self.close(item, at, price, ExitReason.DECISION))
             effective = max(self.global_state, profile.state, key=lambda s: s.rank)
             opened: list[str] = []
@@ -727,9 +728,7 @@ class _Simulation:
                         continue
                     if self.rng.random() < 0.3:
                         reasons = (
-                            LEAD_ENTRY_REFUSALS
-                            if profile.config.family.needs_leads
-                            else ("llm_veto", "reward_risk", "score")
+                            LEAD_ENTRY_REFUSALS if lead else ("llm_veto", "reward_risk", "score")
                         )
                         rejected.append((asset.symbol, self.rng.choice(reasons)))
                         continue
@@ -1216,8 +1215,8 @@ def _expected(data: Dataset) -> Expected:
         news[item.source] = news.get(item.source, 0) + 1
     latest_ok = max((r for r in data.reports if r.status == "ok"), key=lambda r: r.created_at)
     view = latest_ok.view or {}
-    cycles = [e.payload for e in sorted(events, key=lambda e: e.created_at)]
-    cycles = [c for c in cycles if "setups" in c]
+    ordered = sorted(events, key=lambda e: e.created_at)
+    cycles = [e.payload for e in ordered if "setups" in e.payload]
     regime = cycles[-1]["regime"]
     by_profile: dict[str, tuple[int, int, int, int, int]] = {}
     families: dict[str, tuple[str, bool, int]] = {}
@@ -1237,7 +1236,6 @@ def _expected(data: Dataset) -> Expected:
             down + (not c["regime"]["up"]),
         )
     # D-052: the lead traders and what the lead_consensus cycles did with their trades
-    ordered = sorted(events, key=lambda e: e.created_at)
     lead_cycles = [c for c in cycles if isinstance(c.get("leads"), dict)]
     selections = [e.payload for e in ordered if e.kind == "leads.selected"]
     latest = selections[-1]["selected"] if selections else []
@@ -1393,9 +1391,7 @@ def generate(seed: int = 42, hours: int = 24, end: datetime | None = None) -> Da
 
 
 def _child_time(record: Any) -> datetime:
-    if isinstance(record, EventRecord):
-        return record.created_at
-    if isinstance(record, IntentRecord):
+    if isinstance(record, EventRecord | IntentRecord):
         return record.created_at
     if isinstance(record, FillRecord):
         return datetime.fromtimestamp(record.trade_time / 1000, UTC)

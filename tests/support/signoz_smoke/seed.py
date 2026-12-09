@@ -464,8 +464,7 @@ class _Generator:
         record["level"] = level
         record["timestamp"] = self.iso(at)
         attributes: dict[str, AttributeValue] = {"service": "agent"}
-        for name, value in _flatten(record):
-            attributes[name] = value
+        attributes.update(_flatten(record))
         self.logs.append(
             LogRecord(
                 at,

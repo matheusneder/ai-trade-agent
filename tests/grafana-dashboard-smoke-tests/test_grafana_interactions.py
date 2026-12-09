@@ -72,8 +72,8 @@ def test_daily_scope_pnl_ignores_the_time_range(
     now = datetime.now(UTC)
     assert result.start == now.replace(hour=0, minute=0, second=0, microsecond=0)
     assert now - result.end < timedelta(minutes=2)
-    expect(panel(page, "Ganhos e perdas por escopo do dia (USDT)")).to_contain_text("Today so far")
     chart = panel(page, "Ganhos e perdas por escopo do dia (USDT)")
+    expect(chart).to_contain_text("Today so far")
     for scope in daily_scope_series(seeded, now):
         expect(chart.get_by_test_id(f"data-testid VizLegend series {scope}")).to_be_visible()
 

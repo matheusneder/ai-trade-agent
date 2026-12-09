@@ -429,7 +429,6 @@ class FakeBinance:
         base, quote = self._assets(order.symbol)
         qty = order.orig_qty
         quote_amount = qty * price
-        commission: Decimal
         if order.side == "BUY":
             spend = quote_amount
             if from_locked:
@@ -458,6 +457,19 @@ class FakeBinance:
         order.status = "FILLED"
         order.executed_qty = qty
         order.cumulative_quote = quote_amount
+        self._record_trade(order, price, qty, commission, commission_asset, maker=maker)
+        return received
+
+    def _record_trade(
+        self,
+        order: FakeOrder,
+        price: Decimal,
+        qty: Decimal,
+        commission: Decimal,
+        commission_asset: str,
+        *,
+        maker: bool,
+    ) -> None:
         self.trades.append(
             {
                 "symbol": order.symbol,
@@ -466,7 +478,7 @@ class FakeBinance:
                 "orderListId": order.order_list_id,
                 "price": str(price),
                 "qty": str(qty),
-                "quoteQty": str(quote_amount),
+                "quoteQty": str(qty * price),
                 "commission": str(commission),
                 "commissionAsset": commission_asset,
                 "time": self.clock(),
@@ -475,7 +487,6 @@ class FakeBinance:
                 "isBestMatch": True,
             }
         )
-        return received
 
     # ================================================================== simple orders
     def _new_order(self, params: dict[str, str]) -> Any:
@@ -841,32 +852,33 @@ class FakeBinance:
     def _triggered(self, leg: FakeOrder, price: Decimal) -> bool:
         if leg.type == "LIMIT_MAKER":
             return price >= leg.price
+        if leg.trailing_delta is not None and leg.tracking:
+            assert leg.extreme is not None
+            leg.extreme = max(leg.extreme, price)
+            return price <= leg.extreme * (1 - D(leg.trailing_delta) / BIPS)
+        assert leg.stop_price is not None
+        reached = price >= leg.stop_price if leg.type == "TAKE_PROFIT" else price <= leg.stop_price
         if leg.trailing_delta is None:
-            assert leg.stop_price is not None
-            return price >= leg.stop_price if leg.type == "TAKE_PROFIT" else price <= leg.stop_price
-        if not leg.tracking:
-            assert leg.stop_price is not None
-            started = (
-                price >= leg.stop_price if leg.type == "TAKE_PROFIT" else price <= leg.stop_price
-            )
-            if started:
-                leg.tracking = True
-                leg.extreme = price
-            return False
-        assert leg.extreme is not None
-        leg.extreme = max(leg.extreme, price)
-        return price <= leg.extreme * (1 - D(leg.trailing_delta) / BIPS)
+            return reached
+        if reached:  # the trailing starts tracking from here
+            leg.tracking = True
+            leg.extreme = price
+        return False
 
     def _execute_leg(self, order_list: FakeOrderList, leg: FakeOrder, price: Decimal) -> None:
         fill_price = leg.price if leg.type == "LIMIT_MAKER" else price
         self._fill(leg, fill_price, maker=leg.type == "LIMIT_MAKER", from_locked=True)
         order_list.locked_base = D(0)
+        self._expire_other_legs(order_list, leg)
+        order_list.status = order_list.status_type = "ALL_DONE"
+
+    def _expire_other_legs(self, order_list: FakeOrderList, leg: FakeOrder) -> None:
+        """Once one leg of the OCO fills (even partially), the other one expires."""
         for other_id in order_list.pending_ids:
             other = self.orders[other_id]
             if other is not leg and other.is_open:
                 other.status = "EXPIRED"
                 other.expiry_reason = "OCO_TRIGGER"
-        order_list.status = order_list.status_type = "ALL_DONE"
 
     # ================================================================== special scenarios
     def expire_list_legs(self, list_client_order_id: str, reason: str) -> None:
@@ -901,28 +913,8 @@ class FakeBinance:
             order_list = self.lists.get(order.order_list_id)
             if order_list is not None:
                 order_list.locked_base -= qty
-                for other_id in order_list.pending_ids:
-                    other = self.orders[other_id]
-                    if other is not order and other.is_open:
-                        other.status = "EXPIRED"
-                        other.expiry_reason = "OCO_TRIGGER"
+                self._expire_other_legs(order_list, order)
         order.status = "PARTIALLY_FILLED"
         order.executed_qty += qty
         order.cumulative_quote += qty * price
-        self.trades.append(
-            {
-                "symbol": order.symbol,
-                "id": next(self._trade_ids),
-                "orderId": order.order_id,
-                "orderListId": order.order_list_id,
-                "price": str(price),
-                "qty": str(qty),
-                "quoteQty": str(qty * price),
-                "commission": str(commission),
-                "commissionAsset": asset,
-                "time": self.clock(),
-                "isBuyer": order.side == "BUY",
-                "isMaker": True,
-                "isBestMatch": True,
-            }
-        )
+        self._record_trade(order, price, qty, commission, asset, maker=True)

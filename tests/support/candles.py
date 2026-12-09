@@ -45,13 +45,10 @@ def ohlcv(
 
 def raw_klines(frame: pd.DataFrame) -> list[list[Any]]:
     """Converts the synthetic DataFrame into the raw ``/api/v3/klines`` format."""
-    columns = [frame[c].tolist() for c in ("open_time", "open", "high", "low", "close", "volume")]
-    tail = [frame[c].tolist() for c in ("close_time", "quote_volume")]
+    names = ("open_time", "open", "high", "low", "close", "volume", "close_time", "quote_volume")
     return [
         [int(ot), str(o), str(h), str(lo), str(c), str(v), int(ct), str(qv), 10, "0", "0", "0"]
-        for (ot, o, h, lo, c, v), (ct, qv) in zip(
-            zip(*columns, strict=True), zip(*tail, strict=True), strict=True
-        )
+        for ot, o, h, lo, c, v, ct, qv in zip(*(frame[n].tolist() for n in names), strict=True)
     ]
 
 
