@@ -1,11 +1,9 @@
-from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
-from tests.support.exchange_info import rules_for
+from tests.support.strategy import CONFIG, CONSERVATIVE, candidate_for
 from trade_agent.execution.orders import (
     EntryMode,
     FixedStop,
@@ -15,44 +13,19 @@ from trade_agent.execution.orders import (
     TrailingTakeProfit,
 )
 from trade_agent.execution.positions import Position, PositionState
-from trade_agent.market.universe import Tier, UniverseMember
+from trade_agent.market.universe import Tier
 from trade_agent.signals import Signal
 from trade_agent.strategy.exits import break_even_protection, exit_reason, next_weak_cycles
 from trade_agent.strategy.portfolio import (
     NO_APPROVAL,
-    Candidate,
     Holding,
     MarketOpinion,
     plan_entries,
 )
-from trade_agent.strategy.profiles import ProfileConfig, load_strategy_config
+from trade_agent.strategy.profiles import ProfileConfig
 
 D = Decimal
-CONFIG = load_strategy_config(Path(__file__).parents[2] / "fixtures" / "profiles.yaml")
-CONSERVATIVE = CONFIG.profiles["conservador"]
 MODERATE = CONFIG.profiles["moderado"]
-
-
-def _member(symbol: str, tier: Tier) -> UniverseMember:
-    rules = replace(rules_for("SOLUSDT"), symbol=symbol)
-    return UniverseMember(symbol, symbol[:-4], tier, 1, D("1e8"), D("1"), rules)
-
-
-def _candidate(
-    symbol: str,
-    tier: Tier = Tier.CORE,
-    *,
-    score: float = 0.8,
-    setup: str | None = "trend_pullback",
-    stop_pct: float = 0.02,
-    price: str = "100",
-    opinion: MarketOpinion | None = None,
-    atr_pct: float = 0.01,
-) -> Candidate:
-    signal = Signal(
-        score=score, setup=setup, stop_pct=stop_pct, atr_pct=atr_pct, close=float(price)
-    )
-    return Candidate(_member(symbol, tier), signal, bid=D(price), ask=D(price), opinion=opinion)
 
 
 def _plan(profile: ProfileConfig = CONSERVATIVE, **kw: object):  # type: ignore[no-untyped-def]
@@ -68,7 +41,7 @@ def _plan(profile: ProfileConfig = CONSERVATIVE, **kw: object):  # type: ignore[
 
 
 def test_sizing_by_risk_per_trade() -> None:
-    result = _plan(candidates=[_candidate("AAAUSDT")])
+    result = _plan(candidates=[candidate_for("AAAUSDT")])
     [idea] = result.ideas
     # risk 0.5% of 1000 = 5; stop 2% → notional 250; per-position cap 25% = 250
     assert idea.entry.quantity == D("2.496")  # 250 / 100.15 = 2.4962…, rounded to the step
@@ -87,9 +60,9 @@ def test_take_profit_activation_from_entry_atr() -> None:
     )
     protection = CONSERVATIVE.protection.model_copy(update={"take_profit": take_profit})
     profile = CONSERVATIVE.model_copy(update={"protection": protection})
-    [idea] = _plan(profile, candidates=[_candidate("AAAUSDT", atr_pct=0.024)]).ideas
+    [idea] = _plan(profile, candidates=[candidate_for("AAAUSDT", atr_pct=0.024)]).ideas
     assert idea.policy.take_profit_pct == pytest.approx(D("12"))
-    [fixed] = _plan(candidates=[_candidate("AAAUSDT", atr_pct=0.024)]).ideas
+    [fixed] = _plan(candidates=[candidate_for("AAAUSDT", atr_pct=0.024)]).ideas
     assert fixed.policy.take_profit_pct == D("3")  # default: fixed activation
 
 
@@ -99,15 +72,15 @@ def test_ranking_limits_and_rejections() -> None:
         Holding("moderado", "OTHERUSDT", Tier.CORE, D("50")),
     ]
     candidates = [
-        _candidate("LOWUSDT", score=0.3),
-        _candidate("NOSETUSDT", setup=None),
-        _candidate("HELDUSDT"),
-        _candidate("OTHERUSDT"),
-        _candidate("BESTUSDT", score=0.95),
-        _candidate("GOODUSDT", score=0.9),
-        _candidate("THIRDUSDT", score=0.85),
-        _candidate("SMALLUSDT", Tier.SMALL, score=0.99),
-        _candidate("VETOUSDT", opinion=MarketOpinion(D("0.9"), D("0.9"), veto=True)),
+        candidate_for("LOWUSDT", score=0.3),
+        candidate_for("NOSETUSDT", setup=None),
+        candidate_for("HELDUSDT"),
+        candidate_for("OTHERUSDT"),
+        candidate_for("BESTUSDT", score=0.95),
+        candidate_for("GOODUSDT", score=0.9),
+        candidate_for("THIRDUSDT", score=0.85),
+        candidate_for("SMALLUSDT", Tier.SMALL, score=0.99),
+        candidate_for("VETOUSDT", opinion=MarketOpinion(D("0.9"), D("0.9"), veto=True)),
     ]
     result = _plan(holdings=holdings, candidates=candidates)
     assert [i.symbol for i in result.ideas] == ["BESTUSDT", "GOODUSDT"]  # 3 slots − 1 taken
@@ -126,14 +99,16 @@ def test_ranking_limits_and_rejections() -> None:
 def test_positions_of_other_profiles_allowed_when_not_exclusive() -> None:
     holdings = [Holding("moderado", "AAAUSDT", Tier.CORE, D("50"))]
     result = _plan(
-        holdings=holdings, candidates=[_candidate("AAAUSDT")], one_position_per_asset=False
+        holdings=holdings, candidates=[candidate_for("AAAUSDT")], one_position_per_asset=False
     )
     assert [i.symbol for i in result.ideas] == ["AAAUSDT"]
 
 
 def test_budget_and_tier_room_cap_the_size() -> None:
     holdings = [Holding("conservador", "HELDUSDT", Tier.LARGE, D("150"))]
-    result = _plan(holdings=holdings, candidates=[_candidate("AAAUSDT", Tier.LARGE, stop_pct=0.01)])
+    result = _plan(
+        holdings=holdings, candidates=[candidate_for("AAAUSDT", Tier.LARGE, stop_pct=0.01)]
+    )
     [idea] = result.ideas
     assert idea.notional <= D("50")  # large tier: 20% of 1000 = 200 − 150 in use
 
@@ -141,7 +116,7 @@ def test_budget_and_tier_room_cap_the_size() -> None:
 def test_exposure_multiplier_scales_the_size_not_the_slots() -> None:
     """The analyst's caution reduces the size of each position, not the number of slots (D-030):
     applied to both, it counted twice, and with 2 slots any reading below 1.0 left only 1."""
-    candidates = [_candidate("AAAUSDT", score=0.9), _candidate("BBBUSDT", score=0.8)]
+    candidates = [candidate_for("AAAUSDT", score=0.9), candidate_for("BBBUSDT", score=0.8)]
     result = _plan(candidates=candidates, exposure_multiplier=D("0.5"))
     assert [i.symbol for i in result.ideas] == ["AAAUSDT", "BBBUSDT"]  # the 3 slots remain
     assert result.ideas[0].notional == pytest.approx(D("125"), rel=D("0.01"))  # 250 × 0.5
@@ -150,7 +125,7 @@ def test_exposure_multiplier_scales_the_size_not_the_slots() -> None:
 def test_exposure_multiplier_also_scales_a_capped_size() -> None:
     """With the size capped by the tier (and not by the risk), caution still applies."""
     holdings = [Holding("conservador", "HELDUSDT", Tier.LARGE, D("150"))]
-    candidate = _candidate("AAAUSDT", Tier.LARGE, stop_pct=0.01)
+    candidate = candidate_for("AAAUSDT", Tier.LARGE, stop_pct=0.01)
     full = _plan(holdings=holdings, candidates=[candidate])
     half = _plan(holdings=holdings, candidates=[candidate], exposure_multiplier=D("0.5"))
     assert half.ideas[0].notional == pytest.approx(full.ideas[0].notional / 2, rel=D("0.01"))
@@ -158,13 +133,13 @@ def test_exposure_multiplier_also_scales_a_capped_size() -> None:
 
 def test_zero_exposure_opens_nothing() -> None:
     """A reading that zeroes the exposure, or on_failure: pause_entries with no valid reading."""
-    result = _plan(candidates=[_candidate("AAAUSDT")], exposure_multiplier=D(0))
+    result = _plan(candidates=[candidate_for("AAAUSDT")], exposure_multiplier=D(0))
     assert result.ideas == () and dict(result.rejections) == {"AAAUSDT": "exposição zero"}
 
 
 def test_llm_opinion_blends_score_when_confident() -> None:
-    confident = _candidate("AAAUSDT", score=0.7, opinion=MarketOpinion(D("-1"), D("0.9")))
-    doubtful = _candidate("BBBUSDT", score=0.7, opinion=MarketOpinion(D("-1"), D("0.1")))
+    confident = candidate_for("AAAUSDT", score=0.7, opinion=MarketOpinion(D("-1"), D("0.9")))
+    doubtful = candidate_for("BBBUSDT", score=0.7, opinion=MarketOpinion(D("-1"), D("0.1")))
     assert confident.final_score(CONSERVATIVE) == D("0.8") * D("0.7") + D("0.2") * D("-0.9")
     assert doubtful.final_score(CONSERVATIVE) == D("0.7")  # confidence below the minimum
     result = _plan(candidates=[confident, doubtful])
@@ -172,7 +147,7 @@ def test_llm_opinion_blends_score_when_confident() -> None:
 
 
 def test_bullish_llm_cannot_promote_technical_score() -> None:
-    low = _candidate("AAAUSDT", score=0.59, opinion=MarketOpinion(D(1), D(1)))
+    low = candidate_for("AAAUSDT", score=0.59, opinion=MarketOpinion(D(1), D(1)))
     assert low.final_score(CONSERVATIVE) == D("0.59")
     assert _plan(candidates=[low]).ideas == ()
 
@@ -183,7 +158,7 @@ def test_disabled_llm_ignores_veto_and_penalty() -> None:
             "llm": CONSERVATIVE.llm.model_copy(update={"enabled": False}),
         }
     )
-    candidate = _candidate("AAAUSDT", opinion=MarketOpinion(D(-1), D(1), veto=True))
+    candidate = candidate_for("AAAUSDT", opinion=MarketOpinion(D(-1), D(1), veto=True))
     assert candidate.final_score(profile) == D("0.8")
     assert len(_plan(profile=profile, candidates=[candidate]).ideas) == 1
 
@@ -195,11 +170,11 @@ def test_approval_mode_needs_the_analysts_explicit_opinion() -> None:
         update={"llm": CONSERVATIVE.llm.model_copy(update={"validation": "approval"})}
     )
     candidates = [
-        _candidate("AAAUSDT", score=0.9),  # the analyst said nothing about it
-        _candidate("BBBUSDT", score=0.9, opinion=MarketOpinion(D(0), D("0.6"))),
-        _candidate("CCCUSDT", score=0.9, opinion=MarketOpinion(D("0.4"), D("0.5"))),
-        _candidate("DDDUSDT", score=0.9, opinion=MarketOpinion(D("-0.1"), D("0.9"))),
-        _candidate("EEEUSDT", score=0.9, opinion=MarketOpinion(D("0.5"), D("0.9"), veto=True)),
+        candidate_for("AAAUSDT", score=0.9),  # the analyst said nothing about it
+        candidate_for("BBBUSDT", score=0.9, opinion=MarketOpinion(D(0), D("0.6"))),
+        candidate_for("CCCUSDT", score=0.9, opinion=MarketOpinion(D("0.4"), D("0.5"))),
+        candidate_for("DDDUSDT", score=0.9, opinion=MarketOpinion(D("-0.1"), D("0.9"))),
+        candidate_for("EEEUSDT", score=0.9, opinion=MarketOpinion(D("0.5"), D("0.9"), veto=True)),
     ]
     result = _plan(profile=approving, candidates=candidates)
     assert [i.symbol for i in result.ideas] == ["BBBUSDT"]
@@ -223,8 +198,8 @@ def test_an_approved_entry_still_obeys_every_other_rule() -> None:
         update={"llm": CONSERVATIVE.llm.model_copy(update={"validation": "approval"})}
     )
     approved = MarketOpinion(D("0.3"), D("0.8"))
-    weak = _candidate("AAAUSDT", score=0.5, opinion=approved)
-    held = _candidate("BBBUSDT", opinion=approved)
+    weak = candidate_for("AAAUSDT", score=0.5, opinion=approved)
+    held = candidate_for("BBBUSDT", opinion=approved)
     holdings = [Holding("conservador", "BBBUSDT", Tier.CORE, D(100))]
     result = _plan(profile=approving, candidates=[weak, held], holdings=holdings)
     assert result.ideas == ()
@@ -235,7 +210,7 @@ def test_an_approved_entry_still_obeys_every_other_rule() -> None:
 
 
 def test_cost_adjusted_sizing_keeps_loss_inside_budget() -> None:
-    candidate = _candidate("AAAUSDT", stop_pct=0.04)
+    candidate = candidate_for("AAAUSDT", stop_pct=0.04)
     nominal = _plan(candidates=[candidate]).ideas[0]
     adjusted = _plan(candidates=[candidate], execution_cost_pct=D("0.4")).ideas[0]
     assert adjusted.notional < nominal.notional
@@ -249,7 +224,7 @@ def test_maker_entry_uses_bid() -> None:
     maker = CONSERVATIVE.model_copy(
         update={"entry": CONSERVATIVE.entry.model_copy(update={"order": EntryMode.LIMIT_MAKER_GTC})}
     )
-    [idea] = _plan(profile=maker, candidates=[_candidate("AAAUSDT", price="100")]).ideas
+    [idea] = _plan(profile=maker, candidates=[candidate_for("AAAUSDT", price="100")]).ideas
     assert idea.entry.limit_price == D("100")
     assert idea.entry.reference_price == D("100")  # a maker entry fills at its own price
     assert idea.entry.mode is EntryMode.LIMIT_MAKER_GTC

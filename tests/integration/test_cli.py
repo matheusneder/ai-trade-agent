@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from tests.support.clients import fake_api
+from tests.support.execution import fail_lookups
 from tests.support.fake_binance import FakeBinance, Fault
 from trade_agent import cli
 from trade_agent.cli import build_parser, main
@@ -117,8 +118,7 @@ def test_validation_error_is_reported(env_file: Path) -> None:
 def test_unknown_outcome_is_reported(env_file: Path) -> None:
     fake = FakeBinance()
     fake.inject(Fault("POST", "/api/v3/orderList/opoco", "timeout_before"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    fail_lookups(fake, "/api/v3/orderList")
     code, _, err = _run(fake, env_file, "open", "BTCUSDT", "--quote", "100", *PROTECTION)
     assert code == 1
     assert "Resultado desconhecido" in err

@@ -2,8 +2,8 @@
 
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
+from tests.support.candles import klines_1m
 from tests.support.claude import FakeClaude
 from tests.support.clients import fake_api
 from tests.support.fake_binance import FakeBinance
@@ -22,11 +22,6 @@ from trade_agent.telemetry.recorder import TelemetryRecorder
 PROFILES = load_strategy_config(Path(__file__).parents[1] / "fixtures" / "profiles.yaml")
 
 
-def _klines(closes: list[float]) -> list[list[Any]]:
-    return [[i * 60_000, "0", "0", "0", str(c), "1", i * 60_000 + 59_999, "1", 1, "0", "0", "0"]
-            for i, c in enumerate(closes)]  # fmt: skip
-
-
 async def _ignore(_severity: Severity, _text: str) -> None:
     return None
 
@@ -34,7 +29,7 @@ async def _ignore(_severity: Severity, _text: str) -> None:
 async def test_risk_check_feeds_the_gauges(
     measured: Measured, db: Database, api: BinanceSpotApi, store: Store, fake: FakeBinance
 ) -> None:
-    fake.candles[("BTCUSDT", "1m")] = _klines([60000.0] * 61)
+    fake.candles[("BTCUSDT", "1m")] = klines_1m([60000.0] * 61)
     await closed_position(store, profile="con", pnl="5", closed_at=NOW)
     await closed_position(store, profile="mod", pnl="-2", closed_at=NOW)
     guard = RiskGuard(conditions=CONDITIONS, states=StateStore(store), store=store, notify=_ignore)
@@ -72,7 +67,7 @@ async def test_telemetry_records_a_clock_offset_beyond_int32(
 ) -> None:
     """Regression: an offset over ~24.8 days in ms overflowed the int4 column and failed
     ``check_risk``."""
-    fake.candles[("BTCUSDT", "1m")] = _klines([60000.0] * 61)
+    fake.candles[("BTCUSDT", "1m")] = klines_1m([60000.0] * 61)
     local = fake.clock
     fake.clock = lambda: local() - 30 * 86_400_000  # Binance 30 days behind the agent
     async with fake_api(fake, clock=local) as api:

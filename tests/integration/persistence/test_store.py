@@ -2,8 +2,9 @@ from decimal import Decimal
 
 import pytest
 
+from tests.support.execution import POLICY
 from trade_agent.exchange.models import Order, Trade
-from trade_agent.execution.orders import EntryMode, ProtectionPolicy, StopMode, TakeProfitMode
+from trade_agent.execution.orders import EntryMode
 from trade_agent.execution.positions import InvalidTransitionError, PositionState
 from trade_agent.persistence.store import (
     IntentKind,
@@ -16,9 +17,6 @@ from trade_agent.persistence.store import (
 
 D = Decimal
 S = PositionState
-POLICY = ProtectionPolicy(
-    TakeProfitMode.TRAILING, D("3"), StopMode.FIXED, take_profit_trailing_bips=100, stop_pct=D("4")
-)
 
 
 async def _create(store: Store, decision: str = "a1b2c3d4e5") -> int:

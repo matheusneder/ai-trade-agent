@@ -12,7 +12,7 @@ import pytest
 from lab.paper import CANDIDATES as LAB_CANDIDATES
 from structlog.testing import capture_logs
 
-from tests.unit.strategy.test_portfolio_and_exits import _candidate
+from tests.support.strategy import candidate_for
 from trade_agent.decision.tape import CANDIDATES, WATCH_MARGIN, DecisionTape, watch_window
 from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.exchange.models import BookTicker
@@ -104,7 +104,7 @@ def test_without_a_maximum_holding_the_window_is_the_quotes_retention() -> None:
 
 # ------------------------------------------------------------------ serialization
 def _full_candidates() -> list[Candidate]:
-    vetoed = _candidate(
+    vetoed = candidate_for(
         "SOLUSDT", opinion=MarketOpinion(sentiment=D("-0.9"), confidence=D("0.85"), veto=True)
     )
     local = Candidate(
@@ -125,7 +125,7 @@ def _full_candidates() -> list[Candidate]:
         bid=D("0.00001234"),
         ask=D("0.00001240"),
     )
-    return [vetoed, local, _candidate("ETHUSDT", setup=None)]
+    return [vetoed, local, candidate_for("ETHUSDT", setup=None)]
 
 
 def test_the_serialized_candidates_round_trip_through_the_labs_schema() -> None:
@@ -172,7 +172,7 @@ async def test_a_decision_that_was_not_persisted_watches_nothing() -> None:
             state=OpState.RUNNING,
             research="ok",
             exposure_multiplier=D(1),
-            candidates=[_candidate("SOLUSDT")],
+            candidates=[candidate_for("SOLUSDT")],
         )
     assert await tape.record_quotes() == 0
     api.book_tickers.assert_not_awaited()
@@ -222,7 +222,7 @@ async def test_a_new_setup_extends_the_window_of_its_symbol() -> None:
         state=OpState.RUNNING,
         research="ok",
         exposure_multiplier=D(1),
-        candidates=[_candidate("SOLUSDT")],
+        candidates=[candidate_for("SOLUSDT")],
     )
     clock.now += timedelta(days=1)
     assert await tape.record_quotes() == 1
@@ -270,7 +270,7 @@ async def test_a_rebuild_does_not_undo_a_later_setup() -> None:
         state=OpState.RUNNING,
         research="ok",
         exposure_multiplier=D(1),
-        candidates=[_candidate("SOLUSDT")],
+        candidates=[candidate_for("SOLUSDT")],
     )
     await tape.record_quotes()
     clock.now = NOW + timedelta(days=1)

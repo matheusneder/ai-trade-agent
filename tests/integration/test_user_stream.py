@@ -10,7 +10,7 @@ import pytest
 from structlog.testing import capture_logs
 from websockets.asyncio.server import ServerConnection, serve
 
-from tests.unit.exchange.test_user_stream_events import EXECUTION_REPORT
+from tests.support.user_stream import EXECUTION_REPORT
 from trade_agent.exchange.serialization import ws_signature_payload
 from trade_agent.exchange.signing import HmacSigner
 from trade_agent.exchange.user_stream import (

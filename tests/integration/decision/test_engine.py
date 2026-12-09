@@ -1,154 +1,56 @@
 """End-to-end decision engine (simulated Binance + PostgreSQL)."""
 
 import asyncio
-import copy
 import math
-from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, get_args
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-import yaml
 from structlog.testing import capture_logs
 
-from tests.support.candles import (
-    HOUR_MS,
-    START_MS,
-    ohlcv,
-    rally_after_decline,
-    raw_klines,
-    uptrend_with_pullback,
+from tests.support.candles import START_MS, rally_after_decline, raw_klines
+from tests.support.claude import FakeClaude
+from tests.support.engine import (
+    FOUR_HOURS,
+    NEUTRAL_VIEW,
+    UNIVERSE,
+    Clock,
+    decision_engine,
+    klines_4h,
+    research_service,
+    setup_market,
+    strategy_config,
+    strategy_data,
+    twin_profiles,
 )
-from tests.support.claude import FakeClaude, research_config
+from tests.support.execution import fail_lookups
 from tests.support.fake_binance import FakeBinance, Fault
 from tests.support.metrics import Measured
-from tests.support.risk import CONDITIONS, POLICY
+from tests.support.risk import POLICY
 from tests.support.tracing import Recorded
 from trade_agent.decision import engine as engine_module
-from trade_agent.decision.engine import UNIVERSE_TTL, DecisionEngine, UniverseCache
+from trade_agent.decision.engine import UNIVERSE_TTL, UniverseCache
 from trade_agent.decision.tape import DecisionTape
 from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.execution.orders import EntryMode, EntryOrder
 from trade_agent.execution.positions import Position, PositionState
 from trade_agent.execution.service import PositionService
-from trade_agent.leads.tracker import LeadTracker
 from trade_agent.market.candles import INTERVAL_MS, to_frame
 from trade_agent.market.universe import Universe, UniverseConfig, build_universe
 from trade_agent.persistence.db import Database
 from trade_agent.persistence.research_store import ResearchStore
-from trade_agent.persistence.store import Severity, Store
-from trade_agent.research.collector import NewsCollector
-from trade_agent.research.config import WebResearchConfig
+from trade_agent.persistence.store import Store
 from trade_agent.research.reading import MarketReading
 from trade_agent.research.service import ResearchService
-from trade_agent.research.tagging import AssetTagger
-from trade_agent.risk.guard import RiskGuard, ScopeSpec
-from trade_agent.risk.state import GLOBAL, StateStore
+from trade_agent.risk.state import GLOBAL
 from trade_agent.signals import FeatureParams, compute_features, evaluate
 from trade_agent.strategy.portfolio import MarketOpinion
 from trade_agent.strategy.profiles import StrategyConfig, Timeframe
 
 D = Decimal
-FOUR_HOURS = 4 * HOUR_MS
-FIXTURE = Path(__file__).parents[2] / "fixtures" / "profiles.yaml"
-NEUTRAL_VIEW = {
-    "market_regime": "neutral", "global_sentiment": 0, "exposure_multiplier": 1,
-    "global_risk_flags": [], "assets": [],
-}  # fmt: skip
-UNIVERSE = UniverseConfig(
-    min_quote_volume_24h=D(1000), min_history_days=5, max_spread_bps=D(50), large_rank=5
-)
-
-
-def _strategy(**conservador: Any) -> StrategyConfig:
-    return StrategyConfig.model_validate(_strategy_data(**conservador))
-
-
-def _strategy_data(**conservador: Any) -> dict[str, Any]:
-    data: dict[str, Any] = yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))
-    profile = data["profiles"]["conservador"]
-    profile["entry"]["min_score"] = 0.0
-    profile["protection"]["take_profit"] = {
-        "mode": "trailing", "activation_pct": 10.8, "trailing_delta_bps": 130,
-    }  # fmt: skip
-    profile.update(conservador)
-    data["profiles"]["moderado"]["enabled"] = False
-    return data
-
-
-def _candles(closes: list[float]) -> list[list[Any]]:
-    return raw_klines(ohlcv(closes, interval_ms=FOUR_HOURS))
-
-
-def _setup_market(fake: FakeBinance, *, sol: list[float] | None = None) -> None:
-    fake.prices.update({"ETHUSDT": D(2500), "SOLUSDT": D(150)})
-    fake.volumes.update({"BTCUSDT": D(10**9), "ETHUSDT": D(10**8), "SOLUSDT": D(10**7)})
-    fake.free["USDT"] = D(10_000)
-    for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT"):
-        fake.candles[(symbol, "1d")] = _candles([100.0] * 10)
-    fake.candles[("BTCUSDT", "4h")] = _candles([100 * math.exp(0.004 * i) for i in range(320)])
-    fake.candles[("ETHUSDT", "4h")] = _candles([100.0] * 100)  # not enough history
-    closes = sol if sol is not None else uptrend_with_pullback()["close"].tolist()
-    fake.candles[("SOLUSDT", "4h")] = _candles(closes)
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = datetime(2026, 9, 21, 12, tzinfo=UTC)
-
-    def __call__(self) -> datetime:
-        return self.now
-
-
-def _engine(
-    api: BinanceSpotApi,
-    service: PositionService,
-    store: Store,
-    *,
-    strategy: StrategyConfig | None = None,
-    dry_run: bool = False,
-    research: ResearchService | None = None,
-    clock: Clock | None = None,
-    alerts: list[str] | None = None,
-    research_wait: timedelta = engine_module.SHARED_RESEARCH_WAIT,
-    scopes: Mapping[str, ScopeSpec] | None = None,
-    tape: DecisionTape | None = None,
-    leads: Mapping[str, LeadTracker] | None = None,
-) -> tuple[DecisionEngine, RiskGuard]:
-    async def notify(severity: Severity, text: str) -> None:
-        if alerts is not None:
-            alerts.append(text)
-
-    clock = clock or Clock()
-    guard = RiskGuard(
-        conditions=CONDITIONS,
-        states=StateStore(store),
-        store=store,
-        notify=notify,
-        clock=clock,
-        scopes=scopes,
-    )
-    engine = DecisionEngine(
-        api=api,
-        positions=service,
-        store=store,
-        guard=guard,
-        strategy=strategy or _strategy(),
-        universe=UniverseCache(api, UNIVERSE),
-        research=research,
-        dry_run=dry_run,
-        notify=notify,
-        clock=clock,
-        research_wait=research_wait,
-        tape=tape,
-        leads=leads,
-    )
-    guard.set_flattener(engine.flatten)
-    return engine, guard
 
 
 async def test_profiles_of_the_same_timeframe_never_buy_the_same_asset(
@@ -162,8 +64,8 @@ async def test_profiles_of_the_same_timeframe_never_buy_the_same_asset(
     and the research takes minutes between reading the positions, at the start of the
     cycle, and buying. Without one purchase at a time, with the positions read again, both
     bought the same asset (STRKUSDT, 2026-10-04), against one_position_per_asset."""
-    _setup_market(fake)
-    engine, _ = _engine(api, service, store, strategy=_twin_profiles())
+    setup_market(fake)
+    engine, _ = decision_engine(api, service, store, strategy=twin_profiles())
     reading = engine._reading
 
     async def researching(*args: Any) -> Any:
@@ -189,8 +91,8 @@ async def test_risk_transition_during_research_blocks_entries(
     monkeypatch: pytest.MonkeyPatch,
     action: str,
 ) -> None:
-    _setup_market(fake)
-    engine, guard = _engine(api, service, store)
+    setup_market(fake)
+    engine, guard = decision_engine(api, service, store)
     reading = engine._reading
     started, release = asyncio.Event(), asyncio.Event()
 
@@ -216,7 +118,7 @@ async def test_time_exit_finishes_before_research(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     position = await service.open_position(
         profile="con",
@@ -224,7 +126,7 @@ async def test_time_exit_finishes_before_research(
         policy=POLICY,
     )
     await store.update_position(position.id, opened_at=clock.now - timedelta(days=100))
-    engine, _ = _engine(api, service, store, clock=clock)
+    engine, _ = decision_engine(api, service, store, clock=clock)
     reading = engine._reading
 
     async def researching(*args: Any) -> Any:
@@ -241,7 +143,7 @@ async def test_late_cycle_exits_but_does_not_enter_or_reach_the_tape(
 ) -> None:
     """After a host sleep, the cycle reads a candle that closed long ago (D-051, 2026-11-05: a
     10:53 cycle on the 10:00 close): the setup is old for a buy, but a due exit is still due."""
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     clock.now += engine_module.MAX_ENTRY_LATENESS + timedelta(seconds=1)
     position = await service.open_position(
@@ -251,7 +153,7 @@ async def test_late_cycle_exits_but_does_not_enter_or_reach_the_tape(
     )
     await store.update_position(position.id, opened_at=clock.now - timedelta(days=100))
     tape = AsyncMock(spec=DecisionTape)
-    engine, _ = _engine(api, service, store, clock=clock, tape=tape)
+    engine, _ = decision_engine(api, service, store, clock=clock, tape=tape)
     with capture_logs() as logs:
         report = await engine.run_profile("conservador")
     assert report.stale_candle is True
@@ -267,10 +169,10 @@ async def test_late_cycle_exits_but_does_not_enter_or_reach_the_tape(
 async def test_a_slow_research_still_enters(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     clock.now += engine_module.MAX_ENTRY_LATENESS
-    engine, _ = _engine(api, service, store, clock=clock)
+    engine, _ = decision_engine(api, service, store, clock=clock)
     report = await engine.run_profile("conservador")
     assert report.stale_candle is False
     assert report.opened == ("SOLUSDT",)
@@ -285,10 +187,10 @@ async def test_lateness_counts_from_the_candle_the_cycle_read(
 ) -> None:
     """A late cycle whose research crosses the next close still holds the old candle's signals:
     the new close must not make them look fresh."""
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
     clock.now += timedelta(hours=3, minutes=59)
-    engine, _ = _engine(api, service, store, clock=clock)
+    engine, _ = decision_engine(api, service, store, clock=clock)
     reading = engine._reading
 
     async def researching(*args: Any) -> Any:
@@ -300,36 +202,21 @@ async def test_lateness_counts_from_the_candle_the_cycle_read(
     assert report.stale_candle is True and report.opened == ()
 
 
-def _twin_profiles() -> StrategyConfig:
-    """Two identical enabled profiles on 4h, like swing_trend and momentum_alpha."""
-    data = _strategy_data()
-    twin = copy.deepcopy(data["profiles"]["conservador"])
-    data["profiles"]["moderado"] = {**twin, "code": "mod", "capital_share": 0.3}
-    return StrategyConfig.model_validate(data)
-
-
-def _research(db: Database, http: httpx.AsyncClient, claude: FakeClaude) -> ResearchService:
-    config = research_config(web=WebResearchConfig(enabled=False))
-    return ResearchService(
-        store=ResearchStore(db),
-        collector=NewsCollector(http, config.sources, AssetTagger([], {})),
-        client=claude.client(),
-        config=config,
-        clock=Clock(),
-    )
-
-
 async def test_profiles_closing_together_share_one_research(
     db: Database, api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
     """One research per candle close for the profiles of the same timeframe (D-032): with one
     per profile, a close cost almost twice as much for nearly the same reading."""
-    _setup_market(fake)
+    setup_market(fake)
     claude = FakeClaude()
     claude.reply_json(NEUTRAL_VIEW)
     async with httpx.AsyncClient() as http:
-        engine, _ = _engine(
-            api, service, store, strategy=_twin_profiles(), research=_research(db, http, claude)
+        engine, _ = decision_engine(
+            api,
+            service,
+            store,
+            strategy=twin_profiles(),
+            research=research_service(db, http, claude),
         )
         reports = await asyncio.gather(
             engine.run_profile("conservador"), engine.run_profile("moderado")
@@ -345,13 +232,14 @@ async def test_a_profile_that_misses_the_shared_research_researches_alone(
 ) -> None:
     """The first profile does not wait forever for a peer, and a profile that arrives after
     the shared research started still gets its candidates researched."""
-    _setup_market(fake)
+    setup_market(fake)
     claude = FakeClaude()
     claude.reply_json(NEUTRAL_VIEW)
     claude.reply_json(NEUTRAL_VIEW)
     async with httpx.AsyncClient() as http:
-        engine, _ = _engine(
-            api, service, store, strategy=_twin_profiles(), research=_research(db, http, claude),
+        engine, _ = decision_engine(
+            api, service, store, strategy=twin_profiles(),
+            research=research_service(db, http, claude),
             research_wait=timedelta(milliseconds=50),  # the peer never comes
         )  # fmt: skip
         alone = await engine.run_profile("conservador")
@@ -367,9 +255,9 @@ async def test_a_profile_that_misses_the_shared_research_researches_alone(
 async def test_dry_run_simulates_entries_without_orders(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     alerts: list[str] = []
-    engine, _ = _engine(api, service, store, dry_run=True, alerts=alerts)
+    engine, _ = decision_engine(api, service, store, dry_run=True, alerts=alerts)
     with capture_logs() as logs:
         report = await engine.run_profile("conservador")
     assert report.opened == ("SOLUSDT",) and report.dry_run
@@ -393,9 +281,9 @@ async def test_cycle_reports_the_regime_and_the_setups(
 ) -> None:
     """Why a cycle found nothing must be on record: the regime that gates every setup
     and the setups the stop-noise filter removed (D-043)."""
-    _setup_market(fake)
+    setup_market(fake)
     alerts: list[str] = []
-    engine, _ = _engine(api, service, store, dry_run=True, alerts=alerts)
+    engine, _ = decision_engine(api, service, store, dry_run=True, alerts=alerts)
     report = await engine.run_profile("conservador")
     assert (report.setups, report.stop_noise) == (1, ())
     regime = report.regime
@@ -423,9 +311,9 @@ async def test_cycle_reports_the_regime_and_the_setups(
 async def test_cycle_counts_the_setups_the_stop_noise_filter_removed(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    strategy = _strategy(signals={"min_stop_atr": 50.0})  # no stop is 50 ATRs wide
-    engine, _ = _engine(api, service, store, strategy=strategy, dry_run=True)
+    setup_market(fake)
+    strategy = strategy_config(signals={"min_stop_atr": 50.0})  # no stop is 50 ATRs wide
+    engine, _ = decision_engine(api, service, store, strategy=strategy, dry_run=True)
     with capture_logs() as logs:
         report = await engine.run_profile("conservador")
     assert (report.setups, report.stop_noise, report.opened) == (0, ("SOLUSDT",), ())
@@ -436,9 +324,9 @@ async def test_cycle_counts_the_setups_the_stop_noise_filter_removed(
 async def test_a_falling_benchmark_reports_the_regime_down(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    fake.candles[("BTCUSDT", "4h")] = _candles([100 * math.exp(-0.004 * i) for i in range(320)])
-    engine, _ = _engine(api, service, store, dry_run=True)
+    setup_market(fake)
+    fake.candles[("BTCUSDT", "4h")] = klines_4h([100 * math.exp(-0.004 * i) for i in range(320)])
+    engine, _ = decision_engine(api, service, store, dry_run=True)
     report = await engine.run_profile("conservador")
     assert report.regime is not None and report.regime["up"] is False
     assert float(str(report.regime["distance_pct"])) < 0
@@ -454,10 +342,10 @@ async def test_without_the_benchmark_ema_the_cycle_has_no_regime(
     measured: Measured,
     candles: int,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     closes = [100 * math.exp(0.004 * i) for i in range(candles)]
-    fake.candles[("BTCUSDT", "4h")] = _candles(closes) if closes else []
-    engine, _ = _engine(api, service, store, dry_run=True)
+    fake.candles[("BTCUSDT", "4h")] = klines_4h(closes) if closes else []
+    engine, _ = decision_engine(api, service, store, dry_run=True)
     report = await engine.run_profile("conservador")
     assert report.regime is None and report.summary()["regime"] is None
     kinds = {e.kind for e in await store.recent_events(limit=100)}
@@ -472,8 +360,8 @@ async def test_a_failing_regime_record_does_not_cost_the_cycle(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
-    engine, _ = _engine(api, service, store, dry_run=True)
+    setup_market(fake)
+    engine, _ = decision_engine(api, service, store, dry_run=True)
     monkeypatch.setattr(engine._regimes, "observe", AsyncMock(side_effect=OSError("db down")))
     with capture_logs() as logs:
         report = await engine.run_profile("conservador")
@@ -487,14 +375,14 @@ async def test_signals_read_the_history_where_the_slow_ema_has_converged(
 ) -> None:
     """On 251 candles the EMA 200 still leaned on its SMA seed and showed a breakout that
     the full history does not have (COMPUSDT, 2026-10-20): the engine reads 999 (D-040)."""
-    _setup_market(fake)
+    setup_market(fake)
     btc = to_frame(fake.candles[("BTCUSDT", "4h")])
     start = START_MS - (999 - len(btc)) * FOUR_HOURS  # the last candle closes with BTC's
     sol = rally_after_decline(interval_ms=FOUR_HOURS, start_ms=start)
     fake.candles[("SOLUSDT", "4h")] = raw_klines(sol)
     short = sol.tail(FeatureParams().warmup + 50)
     assert evaluate(compute_features(short, benchmark_close=btc["close"])).setup == "breakout"
-    engine, _ = _engine(api, service, store, dry_run=True)
+    engine, _ = decision_engine(api, service, store, dry_run=True)
     with capture_logs() as logs:
         report = await engine.run_profile("conservador")
     assert report.opened == ()
@@ -508,8 +396,8 @@ async def test_signals_read_the_history_where_the_slow_ema_has_converged(
 async def test_live_cycle_opens_protected_position_once(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    engine, _ = _engine(api, service, store)
+    setup_market(fake)
+    engine, _ = decision_engine(api, service, store)
     first = await engine.run_profile("conservador")
     assert first.opened == ("SOLUSDT",)
     (position,) = await store.active_positions()
@@ -531,8 +419,8 @@ async def test_live_cycle_traces_decision_through_execution(
     store: Store,
     fake: FakeBinance,
 ) -> None:
-    _setup_market(fake)
-    engine, _ = _engine(api, service, store)
+    setup_market(fake)
+    engine, _ = decision_engine(api, service, store)
     await engine.run_profile("conservador")
     live = {"profile": "conservador", "dry_run": False}
     assert measured.value("trade_agent.decision.cycles", **live, state="running") == 1
@@ -564,17 +452,17 @@ async def test_live_cycle_traces_decision_through_execution(
 async def test_pause_blocks_entries_and_pre_trade_rejects(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    engine, guard = _engine(api, service, store)
+    setup_market(fake)
+    engine, guard = decision_engine(api, service, store)
     await guard.pause(GLOBAL)
     paused = await engine.run_profile("conservador")
     assert paused.opened == () and paused.rejected == ()
     await guard.resume(GLOBAL)
-    tight = _strategy(protection={
+    tight = strategy_config(protection={
         "stop": {"mode": "fixed", "atr_mult": 2.0, "max_pct": 4},
         "take_profit": {"mode": "trailing", "activation_pct": 2, "trailing_delta_bps": 100},
     })  # fmt: skip
-    engine, _ = _engine(api, service, store, strategy=tight)
+    engine, _ = decision_engine(api, service, store, strategy=tight)
     rejected = await engine.run_profile("conservador")
     assert rejected.opened == ()
     assert rejected.rejected[0][0] == "SOLUSDT" and "R:R" in rejected.rejected[0][1]
@@ -583,13 +471,13 @@ async def test_pause_blocks_entries_and_pre_trade_rejects(
 async def test_rule_exits_rotation_and_time(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     clock = Clock()
-    engine, guard = _engine(api, service, store, clock=clock)
+    engine, guard = decision_engine(api, service, store, clock=clock)
     await engine.run_profile("conservador")
     # the asset starts falling: score at the exit level for 2 cycles → rotation
     falling = [150 * math.exp(-0.004 * i) for i in range(320)]
-    fake.candles[("SOLUSDT", "4h")] = _candles(falling)
+    fake.candles[("SOLUSDT", "4h")] = klines_4h(falling)
     first = await engine.run_profile("conservador")
     assert first.exits == ()
     await guard.halt(GLOBAL)
@@ -600,7 +488,7 @@ async def test_rule_exits_rotation_and_time(
     assert second.exits == (("SOLUSDT", "rotação: score no nível de saída"),)
     assert await store.active_positions() == []
 
-    _setup_market(fake)
+    setup_market(fake)
     await engine.run_profile("conservador")  # new position
     clock.now = datetime.now(UTC) + timedelta(days=22)  # opened_at uses the real clock
     aged = await engine.run_profile("conservador")
@@ -610,15 +498,15 @@ async def test_rule_exits_rotation_and_time(
 async def test_dry_run_reports_exits_and_skips_unfilled_positions(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    live, _ = _engine(api, service, store)
+    setup_market(fake)
+    live, _ = decision_engine(api, service, store)
     await live.run_profile("conservador")
     pending = EntryOrder("BTCUSDT", D("0.001"), D(50000), EntryMode.LIMIT_MAKER_GTC)
     await service.open_position(profile="con", entry=pending, policy=POLICY)  # no fill
     clock = Clock()
     clock.now = datetime.now(UTC) + timedelta(days=30)
     alerts: list[str] = []
-    dry, _ = _engine(api, service, store, dry_run=True, clock=clock, alerts=alerts)
+    dry, _ = decision_engine(api, service, store, dry_run=True, clock=clock, alerts=alerts)
     report = await dry.run_profile("conservador")
     assert report.exits == (("SOLUSDT", "tempo máximo de permanência"),)
     assert {p.symbol for p in await store.active_positions()} == {"SOLUSDT", "BTCUSDT"}
@@ -628,8 +516,8 @@ async def test_dry_run_reports_exits_and_skips_unfilled_positions(
 async def test_break_even_adjusts_protection(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    engine, _ = _engine(api, service, store)
+    setup_market(fake)
+    engine, _ = decision_engine(api, service, store)
     await engine.run_profile("conservador")
     fake.set_price("SOLUSDT", D(160))  # gain above 1R: the stop moves up to break-even
     await engine.run_profile("conservador")
@@ -639,7 +527,7 @@ async def test_break_even_adjusts_protection(
 
 
 def _intrabar_strategy() -> StrategyConfig:
-    data = _strategy_data()
+    data = strategy_data()
     data["profiles"]["conservador"]["protection"]["break_even_intrabar"] = True
     return StrategyConfig.model_validate(data)
 
@@ -647,8 +535,8 @@ def _intrabar_strategy() -> StrategyConfig:
 async def test_break_even_watch_adjusts_once_between_cycles(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    engine, _ = _engine(api, service, store, strategy=_intrabar_strategy())
+    setup_market(fake)
+    engine, _ = decision_engine(api, service, store, strategy=_intrabar_strategy())
     await engine.run_profile("conservador")
     assert await engine.watch_break_even() == []  # below the trigger
     fake.set_price("SOLUSDT", D(160))
@@ -669,14 +557,14 @@ async def test_break_even_watch_adjusts_once_between_cycles(
 async def test_break_even_watch_needs_the_flag_the_state_and_a_fill(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    engine, guard = _engine(api, service, store)  # break_even_intrabar off
+    setup_market(fake)
+    engine, guard = decision_engine(api, service, store)  # break_even_intrabar off
     await engine.run_profile("conservador")
     fake.set_price("SOLUSDT", D(160))
     assert await engine.watch_break_even() == []
     (position,) = await store.active_positions()
     assert position.protection_seq == 0
-    watched, guard = _engine(api, service, store, strategy=_intrabar_strategy())
+    watched, guard = decision_engine(api, service, store, strategy=_intrabar_strategy())
     await guard.halt(GLOBAL)
     assert await watched.watch_break_even() == []  # halted: no rule-based adjustment
     await guard.resume(GLOBAL)
@@ -689,13 +577,12 @@ async def test_break_even_watch_needs_the_flag_the_state_and_a_fill(
 async def test_break_even_watch_retries_an_unconfirmed_adjustment(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    engine, _ = _engine(api, service, store, strategy=_intrabar_strategy())
+    setup_market(fake)
+    engine, _ = decision_engine(api, service, store, strategy=_intrabar_strategy())
     await engine.run_profile("conservador")
     fake.set_price("SOLUSDT", D(160))
     fake.inject(Fault("POST", "/api/v3/orderList/oco", "timeout_after"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    fail_lookups(fake, "/api/v3/orderList")
     assert await engine.watch_break_even() == []  # outcome unknown: not recorded as done
     (position,) = await store.active_positions()
     assert position.state is PositionState.ADJUSTING
@@ -709,11 +596,11 @@ async def test_break_even_watch_retries_an_unconfirmed_adjustment(
 async def test_break_even_watch_in_dry_run_records_without_orders(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
-    live, _ = _engine(api, service, store, strategy=_intrabar_strategy())
+    setup_market(fake)
+    live, _ = decision_engine(api, service, store, strategy=_intrabar_strategy())
     await live.run_profile("conservador")
     fake.set_price("SOLUSDT", D(160))
-    dry, _ = _engine(api, service, store, strategy=_intrabar_strategy(), dry_run=True)
+    dry, _ = decision_engine(api, service, store, strategy=_intrabar_strategy(), dry_run=True)
     assert await dry.watch_break_even() == ["SOLUSDT"]
     assert await dry.watch_break_even() == []
     (position,) = await store.active_positions()
@@ -723,7 +610,7 @@ async def test_break_even_watch_in_dry_run_records_without_orders(
 async def test_analyst_veto_blocks_entry_and_exits_holding(
     db: Database, api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     claude = FakeClaude()
     veto = {**NEUTRAL_VIEW, "assets": [{
         "asset": "SOL", "sentiment": -0.9, "confidence": 0.9, "horizon": "days",
@@ -731,7 +618,9 @@ async def test_analyst_veto_blocks_entry_and_exits_holding(
         "sources": [],
     }]}  # fmt: skip
     async with httpx.AsyncClient() as http:
-        engine, _ = _engine(api, service, store, research=_research(db, http, claude))
+        engine, _ = decision_engine(
+            api, service, store, research=research_service(db, http, claude)
+        )
         claude.reply_json(veto)
         vetoed = await engine.run_profile("conservador")
         assert vetoed.opened == () and vetoed.research == "ok"
@@ -749,7 +638,7 @@ async def test_analyst_veto_blocks_entry_and_exits_holding(
         exit_report = await engine.run_profile("conservador")
         assert exit_report.exits == (("SOLUSDT", "veto do analista"),)
 
-        fake.candles[("SOLUSDT", "4h")] = _candles([150.0] * 320)  # neither a setup nor a position
+        fake.candles[("SOLUSDT", "4h")] = klines_4h([150.0] * 320)  # neither a setup nor a position
         quiet = await engine.run_profile("conservador")
         assert quiet.research == "sem candidatos (leitura anterior)"
     assert len(claude.requests) == 4
@@ -762,8 +651,8 @@ async def test_flatten_sells_filled_and_cancels_pending(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
-    engine, guard = _engine(api, service, store)
+    setup_market(fake)
+    engine, guard = decision_engine(api, service, store)
     await engine.run_profile("conservador")
     pending = EntryOrder("BTCUSDT", D("0.001"), D(50000), EntryMode.LIMIT_MAKER_GTC)
     await service.open_position(profile="mod", entry=pending, policy=POLICY)
@@ -790,9 +679,9 @@ async def test_flatten_sells_filled_and_cancels_pending(
 async def test_empty_universe_is_reported(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     fake.volumes.clear()  # as on the Spot Testnet: nothing passes the volume filter
-    engine, _ = _engine(api, service, store, dry_run=True)
+    engine, _ = decision_engine(api, service, store, dry_run=True)
     with capture_logs() as logs:
         report = await engine.run_profile("conservador")
     assert report.evaluated == 0 and report.opened == ()
@@ -803,10 +692,10 @@ async def test_empty_universe_is_reported(
 async def test_disabled_llm_never_requests_research(
     api: BinanceSpotApi, service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     research = AsyncMock(spec=ResearchService)
-    strategy = _strategy(llm={"enabled": False})
-    engine, _ = _engine(api, service, store, strategy=strategy, research=research)
+    strategy = strategy_config(llm={"enabled": False})
+    engine, _ = decision_engine(api, service, store, strategy=strategy, research=research)
     result = await engine.run_profile("conservador")
     assert result.research == "analista desabilitado" and result.opened == ("SOLUSDT",)
     research.run_cycle.assert_not_awaited()
@@ -820,9 +709,9 @@ async def test_halt_between_planned_orders_blocks_second_send(
     fake: FakeBinance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     fake.candles[("ETHUSDT", "4h")] = fake.candles[("SOLUSDT", "4h")]
-    engine, guard = _engine(api, service, store)
+    engine, guard = decision_engine(api, service, store)
     original = service.open_position
     halt: asyncio.Future[None] | None = None
 
@@ -848,9 +737,9 @@ async def test_rejected_exchange_entry_is_not_reported_as_opened(
     store: Store,
     fake: FakeBinance,
 ) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     fake.inject(Fault("POST", "/api/v3/orderList/opoco", "reject", code=-2010))
-    engine, _ = _engine(api, service, store)
+    engine, _ = decision_engine(api, service, store)
     result = await engine.run_profile("conservador")
     assert result.opened == ()
     assert ("SOLUSDT", "entrada rejeitada pela corretora") in result.rejected
@@ -866,8 +755,8 @@ async def test_veto_obeys_halt_and_dry_run_does_not_duplicate_exits(
     halted: bool,
     expired: bool,
 ) -> None:
-    _setup_market(fake)
-    engine, guard = _engine(api, service, store)
+    setup_market(fake)
+    engine, guard = decision_engine(api, service, store)
     await engine.run_profile("conservador")
     [position] = await store.active_positions()
     if expired:
@@ -891,7 +780,7 @@ async def test_veto_obeys_halt_and_dry_run_does_not_duplicate_exits(
 
 
 async def test_universe_cache_ttl(api: BinanceSpotApi, fake: FakeBinance) -> None:
-    _setup_market(fake)
+    setup_market(fake)
     now = [0.0]
     cache = UniverseCache(api, UNIVERSE, ttl=timedelta(minutes=1), clock=lambda: now[0])
     first = await cache.get()
@@ -907,7 +796,7 @@ async def test_each_cycle_sees_a_fresh_universe(
     api: BinanceSpotApi, fake: FakeBinance, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With a 6 h cache and 4 h cycles, the next cycle used the previous one's universe."""
-    _setup_market(fake)
+    setup_market(fake)
     builds: list[float] = []
 
     async def build(api: BinanceSpotApi, config: UniverseConfig) -> Universe:

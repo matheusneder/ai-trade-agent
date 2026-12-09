@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from tests.support.local_profiles import LOCAL_PULLBACK, local_profile, merge, raw_config
-from tests.unit.strategy.test_portfolio_and_exits import _candidate
+from tests.support.strategy import candidate_for
 from trade_agent.market.universe import Tier
 from trade_agent.risk.conditions import load_stop_conditions
 from trade_agent.signals import ConsensusParams, Family
@@ -129,7 +129,7 @@ def test_a_strong_dislike_is_recorded_as_the_analysts_refusal_not_as_a_low_score
         args: dict[str, Any] = {"profile": profile, "holdings": [], **kw}
         return plan_entries(name=name, capital=D(100), candidates=[candidate], **args).rejections
 
-    disliked = _candidate(
+    disliked = candidate_for(
         "SOLUSDT",
         score=2 / 6,
         setup="lead_consensus",

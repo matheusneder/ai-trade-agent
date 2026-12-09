@@ -52,6 +52,12 @@ def raw_klines(frame: pd.DataFrame) -> list[list[Any]]:
     ]
 
 
+def klines_1m(closes: list[float]) -> list[list[Any]]:
+    """Raw 1m klines from time 0 with only the closes set (the other prices are zero)."""
+    return [[i * 60_000, "0", "0", "0", str(c), "1", i * 60_000 + 59_999, "1", 1, "0", "0", "0"]
+            for i, c in enumerate(closes)]  # fmt: skip
+
+
 def uptrend_with_pullback(n: int = 320) -> pd.DataFrame:
     """Steady rise, short pullback at the end, resumption on the last candle (pullback setup)."""
     base = [100 * math.exp(0.004 * i) for i in range(n - 9)]

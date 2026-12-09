@@ -10,17 +10,17 @@ import httpx
 import pandas as pd
 from structlog.testing import capture_logs
 
-from tests.integration.decision.test_engine import (
-    FOUR_HOURS,
+from tests.support.candles import downtrend, pair_pullback
+from tests.support.claude import FakeClaude
+from tests.support.engine import (
     NEUTRAL_VIEW,
     Clock,
-    _engine,
-    _research,
-    _setup_market,
-    _strategy_data,
+    decision_engine,
+    pair_klines,
+    research_service,
+    setup_market,
+    strategy_data,
 )
-from tests.support.candles import downtrend, ohlcv, pair_pullback, raw_klines
-from tests.support.claude import FakeClaude
 from tests.support.fake_binance import FakeBinance
 from tests.support.leads import FakeSource, active, stats, trade
 from tests.support.local_profiles import LOCAL_PULLBACK, merge
@@ -56,21 +56,15 @@ LEAD: dict[str, Any] = {
 
 
 def _strategy(**lead: Any) -> StrategyConfig:
-    data = _strategy_data()
+    data = strategy_data()
     data["profiles"]["lead"] = merge(LOCAL_PULLBACK, merge(LEAD, lead))
     return StrategyConfig.model_validate(data)
 
 
-def _sol(frame: pd.DataFrame) -> list[list[Any]]:
-    return raw_klines(
-        ohlcv(frame["close"].tolist(), volumes=frame["volume"].tolist(), interval_ms=FOUR_HOURS)
-    )
-
-
 def _market(fake: FakeBinance, frame: pd.DataFrame | None = None) -> None:
     """SOL's own candles confirm a purchase (above its EMA 20, not stretched), at 150 USDT."""
-    _setup_market(fake)
-    fake.candles[("SOLUSDT", "4h")] = _sol(pair_pullback() if frame is None else frame)
+    setup_market(fake)
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(pair_pullback() if frame is None else frame)
 
 
 async def _tracker(
@@ -109,7 +103,7 @@ async def test_a_confirmed_consensus_opens_a_position_with_the_profiles_own_prot
     _market(fake)
     clock = Clock()
     tracker, _ = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api, service, store, strategy=_strategy(), clock=clock, leads={"lead": tracker}
     )
     with capture_logs() as logs:
@@ -149,7 +143,7 @@ async def test_one_trader_alone_or_no_trader_at_all_opens_nothing(
     _market(fake)
     clock = Clock()
     tracker, _ = await _tracker(store, clock, ana=_bought(clock), bia=active(now=clock.now))
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api,
         service,
         store,
@@ -171,7 +165,7 @@ async def test_the_candles_can_refuse_what_the_traders_bought(
     _market(fake, downtrend())
     clock = Clock()
     tracker, _ = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api,
         service,
         store,
@@ -194,7 +188,7 @@ async def test_a_price_that_ran_away_from_what_the_traders_paid_is_not_chased(
     clock = Clock()
     cheap = _bought(clock, price="140")  # the ask is 150: 7% above what they paid
     tracker, _ = await _tracker(store, clock, ana=cheap, bia=cheap)
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api,
         service,
         store,
@@ -214,7 +208,7 @@ async def test_without_a_fresh_reading_of_the_traders_nothing_is_bought(
     _market(fake)
     clock = Clock()
     tracker, source = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api,
         service,
         store,
@@ -238,7 +232,7 @@ async def test_without_a_fresh_reading_of_the_traders_nothing_is_bought(
         "assets": {},
     }
     # and a profile wired without its tracker has no consensus either
-    bare, _ = _engine(api, service, store, strategy=_strategy(), clock=clock, dry_run=True)
+    bare, _ = decision_engine(api, service, store, strategy=_strategy(), clock=clock, dry_run=True)
     orphan = await bare.run_profile("lead")
     assert orphan.opened == () and orphan.leads is not None
     assert orphan.leads["status"] == NO_TRACKER
@@ -254,7 +248,7 @@ async def test_a_cycle_shorter_than_the_candle_buys_between_the_closes(
     clock = Clock()
     clock.now += timedelta(hours=2, minutes=40, seconds=20)
     tracker, _ = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
-    at_the_close, _ = _engine(
+    at_the_close, _ = decision_engine(
         api,
         service,
         store,
@@ -265,7 +259,7 @@ async def test_a_cycle_shorter_than_the_candle_buys_between_the_closes(
     )
     late = await at_the_close.run_profile("lead")
     assert late.stale_candle is True and late.opened == ()  # as before: the candle is old
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api,
         service,
         store,
@@ -285,7 +279,7 @@ async def test_a_sell_consensus_closes_the_position_and_names_itself(
     _market(fake)
     clock = Clock()
     tracker, source = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api, service, store, strategy=_strategy(), clock=clock, leads={"lead": tracker}
     )
     assert (await engine.run_profile("lead")).opened == ("SOLUSDT",)
@@ -305,11 +299,11 @@ async def test_the_pairs_own_downtrend_closes_the_position_whatever_the_traders_
     _market(fake)
     clock = Clock()
     tracker, _ = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api, service, store, strategy=_strategy(), clock=clock, leads={"lead": tracker}
     )
     assert (await engine.run_profile("lead")).opened == ("SOLUSDT",)
-    fake.candles[("SOLUSDT", "4h")] = _sol(downtrend())
+    fake.candles[("SOLUSDT", "4h")] = pair_klines(downtrend())
     engine._candles = type(engine._candles)(api)
     report = await engine.run_profile("lead")  # the traders still hold their purchase
     assert report.exits == (("SOLUSDT", TECHNICAL_EXITS[Family.LEAD_CONSENSUS]),)
@@ -338,13 +332,13 @@ async def test_in_approval_mode_a_consensus_waits_for_the_analysts_explicit_opin
     tracker, _ = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
     claude = FakeClaude()
     async with httpx.AsyncClient() as http:
-        engine, _ = _engine(
+        engine, _ = decision_engine(
             api,
             service,
             store,
             strategy=_strategy(llm={**ANALYST, "validation": "approval"}),
             clock=clock,
-            research=_research(db, http, claude),
+            research=research_service(db, http, claude),
             research_wait=timedelta(milliseconds=50),  # its 4h peer does not run here
             leads={"lead": tracker},
         )
@@ -381,13 +375,13 @@ async def test_in_filter_mode_the_analysts_silence_is_neutral_and_its_dislike_re
     claude = FakeClaude()
     strategy = _strategy(llm=ANALYST, entry={"min_score": 0.1})
     async with httpx.AsyncClient() as http:
-        engine, _ = _engine(
+        engine, _ = decision_engine(
             api,
             service,
             store,
             strategy=strategy,
             clock=clock,
-            research=_research(db, http, claude),
+            research=research_service(db, http, claude),
             research_wait=timedelta(milliseconds=50),
             leads={"lead": tracker},
         )
@@ -419,7 +413,7 @@ async def test_the_other_profiles_never_read_the_lead_traders(
     _market(fake)
     clock = Clock()
     tracker, _ = await _tracker(store, clock, ana=_bought(clock), bia=_bought(clock))
-    engine, _ = _engine(
+    engine, _ = decision_engine(
         api,
         service,
         store,

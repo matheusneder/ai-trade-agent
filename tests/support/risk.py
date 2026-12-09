@@ -1,4 +1,4 @@
-"""Support for the risk tests: calm snapshot, trigger table and closed positions."""
+"""Support for the risk tests: calm snapshot, trigger table, closed positions and a clock."""
 
 import itertools
 from dataclasses import replace
@@ -26,6 +26,14 @@ CONDITIONS = load_stop_conditions(STOP_CONDITIONS_FILE).model_copy(
 POLICY = ProtectionPolicy(
     TakeProfitMode.TRAILING, D("10.8"), StopMode.FIXED, take_profit_trailing_bips=130, stop_pct=D(4)
 )
+
+
+class Clock:
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
 
 
 def snapshot(**overrides: Any) -> RiskSnapshot:

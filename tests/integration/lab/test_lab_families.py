@@ -31,14 +31,7 @@ import pandas as pd
 import pytest
 from lab import walk_forward as wf
 
-from tests.integration.lab.test_lab_causality import (
-    LAB,
-    ROOT,
-    _data_dir,
-    _docker,
-    _image,
-    _require_image,
-)
+from tests.support.lab import LAB, ROOT, data_dir, docker, pinned_image, require_image
 from trade_agent.risk.conditions import load_stop_conditions
 from trade_agent.signals import compute_features, compute_local_features, local_frame
 from trade_agent.strategy.profiles import ProfileConfig, load_strategy_config
@@ -48,11 +41,11 @@ START, END = "20230101", "20240101"
 
 
 def _require_data() -> None:
-    _require_image()
+    require_image()
     names = [f"{p.replace('/', '_')}-{tf}.json.gz" for p in PAIRS for tf in ("1h", "5m")]
-    missing = [n for n in names if not (_data_dir() / n).exists()]
+    missing = [n for n in names if not (data_dir() / n).exists()]
     if missing:
-        pytest.skip(f"lab candles missing in {_data_dir()}: {missing[:3]}")
+        pytest.skip(f"lab candles missing in {data_dir()}: {missing[:3]}")
 
 
 def _profile(name: str) -> ProfileConfig:
@@ -70,7 +63,7 @@ def _backtest(tmp: Path, profile_name: str) -> tuple[list[dict[str, Any]], dict[
     for pair in PAIRS:
         for timeframe in ("1h", "5m"):
             name = f"{pair.replace('/', '_')}-{timeframe}.json.gz"
-            shutil.copy2(_data_dir() / name, data / name)
+            shutil.copy2(data_dir() / name, data / name)
     profile = _profile(profile_name)
     pre_trade = load_stop_conditions(ROOT / "config" / "stop_conditions.yaml").pre_trade
     base = json.loads((LAB / "user_data" / "config.base.json").read_text(encoding="utf-8"))
@@ -83,11 +76,11 @@ def _backtest(tmp: Path, profile_name: str) -> tuple[list[dict[str, Any]], dict[
     (strategies / wf.PROFILE_FILE).write_text(json.dumps(manifest), encoding="utf-8")
     subprocess.run(  # noqa: S603 - fixed arguments, the paths are the test's own
         [
-            _docker(), "run", "--rm", "--network", "bridge",
+            docker(), "run", "--rm", "--network", "bridge",
             "-v", f"{user_data.as_posix()}:/freqtrade/user_data",
             "-v", f"{(ROOT / 'src').as_posix()}:/opt/trade_agent_src:ro",
             "-e", "PYTHONPATH=/opt/trade_agent_src",
-            "-w", "/freqtrade", _image(),
+            "-w", "/freqtrade", pinned_image(),
             "backtesting", "--config", "user_data/config.json", "--strategy", wf.STRATEGY,
             "--timerange", f"{START}-{END}", "--timeframe-detail", "5m", "--export", "trades",
             "--backtest-directory", "user_data/backtest_results", "--cache", "none",
@@ -114,7 +107,7 @@ def _backtest(tmp: Path, profile_name: str) -> tuple[list[dict[str, Any]], dict[
 
 
 def _candles(pair: str) -> pd.DataFrame:
-    path = _data_dir() / f"{pair.replace('/', '_')}-1h.json.gz"
+    path = data_dir() / f"{pair.replace('/', '_')}-1h.json.gz"
     rows = json.loads(gzip.decompress(path.read_bytes()))
     candles = pd.DataFrame(rows, columns=["t", "open", "high", "low", "close", "volume"])
     candles.index = pd.to_datetime(candles["t"], unit="ms", utc=True)

@@ -10,6 +10,7 @@ from decimal import Decimal
 
 import pytest
 
+from tests.support.execution import POLICY, no_sleep
 from tests.support.fake_binance import FakeBinance
 from trade_agent.exchange.api import BinanceSpotApi, OrderListKind
 from trade_agent.exchange.models import OrderList
@@ -20,9 +21,6 @@ from trade_agent.execution.orders import (
     EntryOrder,
     FixedStop,
     Protection,
-    ProtectionPolicy,
-    StopMode,
-    TakeProfitMode,
     TrailingTakeProfit,
 )
 from trade_agent.execution.positions import ExitReason, PositionState
@@ -33,9 +31,6 @@ from trade_agent.reconcile.reconciler import Reconciler
 D = Decimal
 S = PositionState
 DECISION = "c0ffee1234"
-POLICY = ProtectionPolicy(
-    TakeProfitMode.TRAILING, D("3"), StopMode.FIXED, take_profit_trailing_bips=100, stop_pct=D("4")
-)
 ENTRY = EntryOrder("BTCUSDT", quantity=D("0.01"), limit_price=D("63100"))
 
 
@@ -43,13 +38,9 @@ class SimulatedCrash(BaseException):
     """Process death: it is not caught by the code's ``except Exception``."""
 
 
-async def _no_sleep(_: float) -> None:
-    return None
-
-
 class CrashingGateway(ExecutionGateway):
     def __init__(self, api: BinanceSpotApi, crash: str) -> None:
-        super().__init__(api, sleep=_no_sleep)
+        super().__init__(api, sleep=no_sleep)
         self.crash = crash
 
     async def submit_order_list(
@@ -79,7 +70,7 @@ def _service(
     gateway: ExecutionGateway | None = None,
     now: Callable[[], datetime] | None = None,
 ) -> PositionService:
-    gateway = gateway or ExecutionGateway(api, sleep=_no_sleep)
+    gateway = gateway or ExecutionGateway(api, sleep=no_sleep)
     if now is None:
         return PositionService(api, gateway, store, RulesCache(api))
     return PositionService(api, gateway, store, RulesCache(api), now=now)
