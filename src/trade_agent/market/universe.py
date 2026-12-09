@@ -17,10 +17,9 @@ from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.exchange.errors import BinanceError
 from trade_agent.exchange.models import BookTicker, Ticker24h
 from trade_agent.exchange.rules import SymbolRules
+from trade_agent.execution.orders import BIPS
 
 log = structlog.get_logger(__name__)
-
-BIPS = Decimal(10_000)
 
 # Base assets that make no sense to trade against USDT (stablecoins, fiat currencies).
 STABLE_OR_FIAT = frozenset(

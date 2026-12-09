@@ -19,6 +19,7 @@ from trade_agent import tracing
 from trade_agent.exchange.api import BinanceSpotApi, OrderListKind
 from trade_agent.exchange.errors import (
     NO_SUCH_ORDER_CODE,
+    UNKNOWN_ORDER_CANCEL_CODE,
     BinanceConnectionError,
     BinanceRejectedError,
     BinanceUnknownStatusError,
@@ -27,8 +28,6 @@ from trade_agent.exchange.models import Order, OrderList
 from trade_agent.exchange.serialization import ParamValue
 
 log = structlog.get_logger(__name__)
-
-UNKNOWN_ORDER_CANCEL_CODE = -2011
 
 type Sleep = Callable[[float], Awaitable[None]]
 

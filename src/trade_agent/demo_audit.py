@@ -39,11 +39,11 @@ from typing import Any, Protocol
 
 from trade_agent.exchange.api import BinanceSpotApi
 from trade_agent.exchange.models import AggTrade
+from trade_agent.execution.orders import BIPS
 from trade_agent.execution.positions import Position
 from trade_agent.persistence.models import ExchangeOrderRecord, FillRecord
 from trade_agent.persistence.store import Intent, IntentStatus, Store
 
-BIPS = Decimal(10_000)
 MINUTE_MS = 60_000
 WORST_WINDOW_MS = 250
 """Window of the pessimistic price after a market leg triggers."""

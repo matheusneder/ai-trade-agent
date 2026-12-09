@@ -36,6 +36,7 @@ from trade_agent.exchange.serialization import format_decimal
 from trade_agent.execution.gateway import ExecutionGateway, OrderOutcomeUnknownError
 from trade_agent.execution.ids import Leg, new_decision_id, order_ids, parse_client_id
 from trade_agent.execution.orders import (
+    BIPS,
     EntryOrder,
     FixedStop,
     LimitTakeProfit,
@@ -61,7 +62,6 @@ from trade_agent.reconcile.assessment import ListSnapshot, Verdict, VerdictKind,
 log = structlog.get_logger(__name__)
 
 S = PositionState
-BIPS = Decimal(10_000)
 _SEND_FAILURES = (BinanceAPIError, BinanceConnectionError, TradingDisabledError)
 
 

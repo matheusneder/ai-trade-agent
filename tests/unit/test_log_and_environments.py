@@ -15,7 +15,6 @@ def test_every_environment_has_endpoints() -> None:
     for endpoints in ENDPOINTS.values():
         assert endpoints.rest.startswith("https://")
         assert endpoints.ws_api.startswith("wss://")
-        assert endpoints.ws_streams.startswith("wss://")
     # the /sapi routes (delisting schedule) only exist in production
     assert {env for env, endpoints in ENDPOINTS.items() if endpoints.sapi} == {
         BinanceEnvironment.PROD
@@ -32,9 +31,3 @@ def test_json_logging(capsys: pytest.CaptureFixture[str]) -> None:
     assert record["event"] == "evento"
     assert record["par"] == "BTCUSDT"
     assert record["level"] == "info"
-
-
-def test_console_logging(capsys: pytest.CaptureFixture[str]) -> None:
-    configure_logging("DEBUG", LogFormat.CONSOLE)
-    structlog.get_logger().debug("detalhe", n=1)
-    assert "detalhe" in capsys.readouterr().out

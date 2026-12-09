@@ -38,7 +38,6 @@ from trade_agent.strategy.profiles import load_strategy_config
 OUTPUT = Path(__file__).resolve().parents[1] / "deploy" / "signoz" / "dashboards"
 CONFIG = Path(__file__).resolve().parents[1] / "config" / "profiles.yaml"
 SCHEMA_VERSION = "v6"
-GRID_COLUMNS = 12
 TAGS = [{"key": "projeto", "value": "trade-agent"}]
 RED, YELLOW = "#F24769", "#FFCD56"
 # Series colors that stay apart from each other, also with the common color vision deficiencies
