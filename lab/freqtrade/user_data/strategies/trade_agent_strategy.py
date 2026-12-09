@@ -407,7 +407,11 @@ class TradeAgentStrategy(IStrategy):
         mult = self._profile()["take_profit"]["trailing_atr_mult"]
         if mult is None:
             return float(self.tp_trailing.value)
-        bips = np.clip(np.round(mult * np.nan_to_num(atr_pct, nan=0.0) * 10_000), 10, 2000)
+        bips = np.clip(
+            np.round(mult * np.nan_to_num(atr_pct, nan=0.0) * 10_000),
+            MIN_TRAILING_BIPS,
+            MAX_TRAILING_BIPS,
+        )
         return bips / 10_000
 
     def _local_target(self, pair: str, trade: Trade) -> float:

@@ -163,6 +163,15 @@ class Spike:
             trading=True,
         )
 
+    async def cancel_list(self, scenario: str, list_cid: str) -> None:
+        await self.call(
+            f"{scenario}:cancel",
+            "DELETE",
+            "/api/v3/orderList",
+            {"symbol": self.symbol, "listClientOrderId": list_cid},
+            trading=True,
+        )
+
     async def list_status(self, list_cid: str) -> dict[str, Any]:
         result: dict[str, Any] = await self.call(
             "query_list", "GET", "/api/v3/orderList", {"origClientOrderId": list_cid}
@@ -258,13 +267,7 @@ class Spike:
                 f"{exc.code} {exc.message}",
             )
 
-        await self.call(
-            "A:cancel",
-            "DELETE",
-            "/api/v3/orderList",
-            {"symbol": self.symbol, "listClientOrderId": list_cid},
-            trading=True,
-        )
+        await self.cancel_list("A", list_cid)
         await self.sell_back(base, before, "A")
 
     async def scenario_b(self, base: str) -> None:
@@ -303,13 +306,7 @@ class Spike:
             str(sl.get("trailingDelta")) == "300",
             sl.get("trailingDelta"),
         )
-        await self.call(
-            "B:cancel",
-            "DELETE",
-            "/api/v3/orderList",
-            {"symbol": self.symbol, "listClientOrderId": list_cid},
-            trading=True,
-        )
+        await self.cancel_list("B", list_cid)
         await self.sell_back(base, before, "B")
 
     async def scenario_c(self) -> None:
@@ -401,13 +398,7 @@ class Spike:
             self.r.check(
                 "D", "consulta por listClientOrderId", status.get("listClientOrderId") == list_cid
             )
-            await self.call(
-                "D:cancel",
-                "DELETE",
-                "/api/v3/orderList",
-                {"symbol": self.symbol, "listClientOrderId": list_cid},
-                trading=True,
-            )
+            await self.cancel_list("D", list_cid)
         except BinanceAPIError as exc:
             self.r.check(
                 "D", "OCO avulso com trailing TP aceito", False, f"{exc.code} {exc.message}"

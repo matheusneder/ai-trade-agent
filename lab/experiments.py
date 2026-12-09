@@ -63,7 +63,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -86,10 +86,10 @@ THRESHOLDS = (0.52, 0.57, 0.62, 0.67)
 """``C``: without the relative strength the score tops out at 0.80; these thresholds keep the
 next four reachable sums (0.55, 0.60, 0.65 and 0.70)."""
 CONTINUOUS = ("--window-months", "45")
+"""2023-01 to 2026-09 in one run: positions cross the quarters, as in the operation."""
 NO_PAUSES: dict[str, Any] = {
     "risk": {"daily_loss_pct": None, "consecutive_losses": None, "max_drawdown_pct": None}
 }
-"""2023-01 to 2026-09 in one run: positions cross the quarters, as in the operation."""
 FORWARD = ("--start", "2026-09-01", "--end", "2026-11-02", "--window-months", "3")
 """The review's forward window (D-047): one window, after every calibration's data."""
 REVIEW_ALTS: tuple[str, ...] = (
@@ -180,20 +180,19 @@ def on_4h(profile: dict[str, Any], code: str) -> dict[str, Any]:
 def matrix(profiles: dict[str, Any]) -> list[Experiment]:
     """Every experiment of the matrix, each on the tier lists and on ``--alts``."""
     experiments: list[Experiment] = []
+    continuous = (*CONTINUOUS, "--capital-model", "operational")
     for name in LEGACY:
         no_filter = {"signals": {"use_regime_filter": False}}
         experiments += [
             Experiment(f"A-{name}", "A", name),
             Experiment(f"B-{name}", "B", name, no_filter),
-            Experiment(
-                f"A_op-{name}", "A_op", name, args=(*CONTINUOUS, "--capital-model", "operational")
-            ),
+            Experiment(f"A_op-{name}", "A_op", name, args=continuous),
         ]
         for threshold in THRESHOLDS:
-            local = merge(no_filter, {"signals": {"local_score": True}})
-            local["entry"] = {"min_score": threshold}
+            local = merge(
+                no_filter, {"signals": {"local_score": True}, "entry": {"min_score": threshold}}
+            )
             experiments.append(Experiment(f"C{threshold:g}-{name}", "C", name, local))
-    continuous = (*CONTINUOUS, "--capital-model", "operational")
     variants: dict[str, dict[str, dict[str, Any]]] = {
         "pair_pullback_1h": {
             "no_pauses": {},
@@ -233,11 +232,7 @@ def matrix(profiles: dict[str, Any]) -> list[Experiment]:
             Experiment(f"E-{base}-{variant}", "E", name, merge(NO_PAUSES, o), args=continuous)
             for variant, o in variants[name].items()
         ]
-    return [
-        Experiment(e.name, e.group, e.profile, e.overrides, e.args, alts)
-        for e in experiments
-        for alts in (False, True)
-    ]
+    return [replace(e, alts=alts) for e in experiments for alts in (False, True)]
 
 
 def tier_pairs(profile: dict[str, Any]) -> list[str]:
@@ -282,11 +277,7 @@ def review_matrix(profiles: dict[str, Any]) -> list[Experiment]:
     windowed = [e for e in experiments if "--start" not in e.args]
     return [
         *(e for e in experiments if "--start" in e.args),
-        *(
-            Experiment(e.name, e.group, e.profile, e.overrides, e.args, alts)
-            for e in windowed
-            for alts in (False, True)
-        ),
+        *(replace(e, alts=alts) for e in windowed for alts in (False, True)),
     ]
 
 
