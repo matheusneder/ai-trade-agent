@@ -360,8 +360,9 @@ class PositionAudit:
     @property
     def real_slip(self) -> Decimal | None:
         """Production fill against its trigger (fraction)."""
-        trigger = self.real.trigger if self.real else None
-        return self.real.price / trigger - 1 if self.real and trigger else None
+        if self.real is None or not self.real.trigger:
+            return None
+        return self.real.price / self.real.trigger - 1
 
 
 async def audit_position(
@@ -376,7 +377,7 @@ async def audit_position(
     """Replays one closed position on both tapes; ``None`` if it never had an entry or exit."""
     fills = await store.fills_for(position.id)
     buys = [f.trade_time for f in fills if f.is_buyer]
-    if not buys or position.entry_price is None or not any(not f.is_buyer for f in fills):
+    if not buys or position.entry_price is None or all(f.is_buyer for f in fills):
         return None
     exit_ = demo_exit(await store.orders_for(position.id), fills)
     segments = segments_from(await store.intents_for(position.id), min(buys))

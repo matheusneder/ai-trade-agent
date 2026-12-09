@@ -135,15 +135,13 @@ class CommandCenter:
     @tracing.traced("telegram", "telegram.command")
     async def process(self, update: Update) -> None:
         command = update.text.split(maxsplit=1)[0] if update.text.strip() else ""
+        authorized = update.chat_id == self._chat_id
         # only the command word: the text may carry the /flatten confirmation code
-        tracing.annotate(command=command, authorized=update.chat_id == self._chat_id)
+        tracing.annotate(command=command, authorized=authorized)
         log.debug(
-            "telegram.update",
-            update_id=update.update_id,
-            authorized=update.chat_id == self._chat_id,
-            command=command,
+            "telegram.update", update_id=update.update_id, authorized=authorized, command=command
         )
-        if update.chat_id != self._chat_id:
+        if not authorized:
             await self._store.record_event(
                 "telegram.unauthorized", Severity.HIGH, {"chat_id": update.chat_id}
             )
