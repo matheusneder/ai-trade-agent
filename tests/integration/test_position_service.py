@@ -160,8 +160,7 @@ async def test_open_with_unknown_outcome_is_resolved_by_sync(
     service: PositionService, store: Store, fake: FakeBinance
 ) -> None:
     fake.inject(Fault("POST", "/api/v3/orderList/opoco", "timeout_after"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    _fail_lookups(fake, "/api/v3/orderList")
     position = await _open(service)
     assert position.state is S.PLANNED
     assert (await store.intents_for(position.id))[0].status is IntentStatus.UNKNOWN
@@ -174,8 +173,7 @@ async def test_open_never_placed_is_rejected_after_grace(
     api: BinanceSpotApi, store: Store, fake: FakeBinance
 ) -> None:
     fake.inject(Fault("POST", "/api/v3/orderList/opoco", "timeout_before"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    _fail_lookups(fake, "/api/v3/orderList")
     position = await _open(_service(api, store))
     assert (await _service(api, store).sync(position)).state is S.PLANNED  # within the grace period
     rejected = await _service(api, store, now=_later()).sync(position)
@@ -397,8 +395,7 @@ async def test_partial_seen_after_unknown_outcome_then_reprotected_with_entry_fi
     service: PositionService, fake: FakeBinance, store: Store, api: BinanceSpotApi
 ) -> None:
     fake.inject(Fault("POST", "/api/v3/orderList/opoco", "timeout_after"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    _fail_lookups(fake, "/api/v3/orderList")
     position = await _open(service, price="62500", mode=EntryMode.LIMIT_MAKER_GTC)
     assert position.state is S.PLANNED
     fake.partially_fill(IDS0.entry_id, D("0.004"))
@@ -575,8 +572,7 @@ async def test_adjust_unknown_outcome_is_adopted(
     position = await _open(service)
     fake.set_price("BTCUSDT", D("64500"))
     fake.inject(Fault("POST", "/api/v3/orderList/oco", "timeout_after"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    _fail_lookups(fake, "/api/v3/orderList")
     adjusting = await service.adjust_protection(position, BREAK_EVEN)
     assert adjusting.state is S.ADJUSTING
     adopted = await service.sync(adjusting)
@@ -604,8 +600,7 @@ async def test_adjusting_waits_within_grace_then_reprotects(
     position = await _open(service)
     fake.set_price("BTCUSDT", D("64500"))
     fake.inject(Fault("POST", "/api/v3/orderList/oco", "timeout_before"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/orderList", "timeout_before"))
+    _fail_lookups(fake, "/api/v3/orderList")
     adjusting = await service.adjust_protection(position, BREAK_EVEN)
     assert (await service.sync(adjusting)).state is S.ADJUSTING
     recovered = await _service(api, store, now=_later()).sync(adjusting)
@@ -697,8 +692,7 @@ async def test_close_unknown_outcome_then_confirmed(
 ) -> None:
     position = await _open(service)
     fake.inject(Fault("POST", "/api/v3/order", "timeout_after"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/order", "timeout_before"))
+    _fail_lookups(fake, "/api/v3/order")
     exiting = await service.close_position(position)
     assert exiting.state is S.EXITING
     closed = await service.sync(exiting)
@@ -712,8 +706,7 @@ async def test_exiting_waits_within_grace_then_recovers(
     service = _service(api, store)
     position = await _open(service)
     fake.inject(Fault("POST", "/api/v3/order", "timeout_before"))
-    for _ in range(3):
-        fake.inject(Fault("GET", "/api/v3/order", "timeout_before"))
+    _fail_lookups(fake, "/api/v3/order")
     exiting = await service.close_position(position)
     assert (await service.sync(exiting)).state is S.EXITING
     recovered = await _service(api, store, now=_later()).sync(exiting)

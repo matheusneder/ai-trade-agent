@@ -36,10 +36,6 @@ POLICY = ProtectionPolicy(
 )
 
 
-async def _no_sleep(_: float) -> None:
-    return None
-
-
 def _later() -> Callable[[], datetime]:
     return lambda: datetime.now(UTC) + timedelta(minutes=5)
 

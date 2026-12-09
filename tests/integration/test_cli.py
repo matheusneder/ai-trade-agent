@@ -10,10 +10,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from tests.support.clients import fake_api
 from tests.support.fake_binance import FakeBinance, Fault
+from trade_agent import cli
 from trade_agent.cli import build_parser, main
 from trade_agent.config.settings import Settings
 from trade_agent.exchange.api import BinanceSpotApi
@@ -162,10 +164,6 @@ def test_module_entry_point_help(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_default_api_factory_syncs_time(
     env_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import httpx
-
-    from trade_agent import cli
-
     fake = FakeBinance()
     real_client = httpx.AsyncClient
 

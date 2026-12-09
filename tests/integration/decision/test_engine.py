@@ -163,10 +163,7 @@ async def test_profiles_of_the_same_timeframe_never_buy_the_same_asset(
     cycle, and buying. Without one purchase at a time, with the positions read again, both
     bought the same asset (STRKUSDT, 2026-10-04), against one_position_per_asset."""
     _setup_market(fake)
-    data = _strategy_data()
-    twin = copy.deepcopy(data["profiles"]["conservador"])
-    data["profiles"]["moderado"] = {**twin, "code": "mod", "capital_share": 0.3}
-    engine, _ = _engine(api, service, store, strategy=StrategyConfig.model_validate(data))
+    engine, _ = _engine(api, service, store, strategy=_twin_profiles())
     reading = engine._reading
 
     async def researching(*args: Any) -> Any:
@@ -728,31 +725,19 @@ async def test_analyst_veto_blocks_entry_and_exits_holding(
 ) -> None:
     _setup_market(fake)
     claude = FakeClaude()
-    view = {
-        "market_regime": "neutral", "global_sentiment": 0, "exposure_multiplier": 1,
-        "global_risk_flags": [], "assets": [],
-    }  # fmt: skip
-    veto = {**view, "assets": [{
+    veto = {**NEUTRAL_VIEW, "assets": [{
         "asset": "SOL", "sentiment": -0.9, "confidence": 0.9, "horizon": "days",
         "catalysts": [], "risk_flags": ["exploit"], "veto": True, "rationale": "r",
         "sources": [],
     }]}  # fmt: skip
-    config = research_config(web=WebResearchConfig(enabled=False))
     async with httpx.AsyncClient() as http:
-        research = ResearchService(
-            store=ResearchStore(db),
-            collector=NewsCollector(http, config.sources, AssetTagger([], {})),
-            client=claude.client(),
-            config=config,
-            clock=Clock(),
-        )
-        engine, _ = _engine(api, service, store, research=research)
+        engine, _ = _engine(api, service, store, research=_research(db, http, claude))
         claude.reply_json(veto)
         vetoed = await engine.run_profile("conservador")
         assert vetoed.opened == () and vetoed.research == "ok"
         assert ("SOLUSDT", "veto do analista") in vetoed.rejected
 
-        claude.reply_json(view)
+        claude.reply_json(NEUTRAL_VIEW)
         opened = await engine.run_profile("conservador")
         assert opened.opened == ("SOLUSDT",)
 
