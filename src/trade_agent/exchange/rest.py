@@ -70,13 +70,9 @@ class RateLimitUsage:
     """Limit usage reported by Binance in the last response."""
 
     used_weight_1m: int | None = None
-    order_count_10s: int | None = None
-    order_count_1d: int | None = None
 
     def update(self, headers: httpx.Headers) -> None:
         self.used_weight_1m = _int_header(headers, "x-mbx-used-weight-1m", self.used_weight_1m)
-        self.order_count_10s = _int_header(headers, "x-mbx-order-count-10s", self.order_count_10s)
-        self.order_count_1d = _int_header(headers, "x-mbx-order-count-1d", self.order_count_1d)
 
 
 class CallHealth:

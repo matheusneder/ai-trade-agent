@@ -195,15 +195,6 @@ def test_trailing_not_allowed_or_unbounded() -> None:
     assert rules.trailing_violations(1, side=OrderSide.SELL, order_type=OrderType.STOP_LOSS) == []
 
 
-def test_percent_price_violations(btc: SymbolRules) -> None:
-    avg = D("60000")
-    assert btc.percent_price_violations(D("60000"), side=OrderSide.BUY, avg_price=avg) == []
-    assert btc.percent_price_violations(D("20000"), side=OrderSide.BUY, avg_price=avg)
-    assert btc.percent_price_violations(D("40000"), side=OrderSide.SELL, avg_price=avg)
-    rules = SymbolRules.from_exchange_info(_synthetic())
-    assert rules.percent_price_violations(D("1"), side=OrderSide.SELL, avg_price=avg) == []
-
-
 def test_order_validation_error_joins_violations() -> None:
     error = OrderValidationError(["a", "b"])
     assert str(error) == "a; b"

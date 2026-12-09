@@ -76,9 +76,6 @@ class Universe:
     def by_symbol(self) -> dict[str, UniverseMember]:
         return {m.symbol: m for m in self.members}
 
-    def symbols(self, tiers: frozenset[Tier] | None = None) -> list[str]:
-        return [m.symbol for m in self.members if tiers is None or m.tier in tiers]
-
 
 def _spread_bps(book: BookTicker | None) -> Decimal | None:
     if book is None or book.bid_price <= 0 or book.ask_price <= 0:

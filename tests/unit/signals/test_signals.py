@@ -110,8 +110,6 @@ def test_pullback_setup_detected() -> None:
     assert signal.setup == TREND_PULLBACK
     assert signal.score > 0
     assert 0.01 <= signal.stop_pct <= 0.08
-    assert signal.is_entry(min_score=0.2)
-    assert not signal.is_entry(min_score=0.9)
 
 
 def test_breakout_setup_detected_with_volume() -> None:

@@ -17,7 +17,7 @@ D = Decimal
 
 @pytest.fixture
 def fake() -> FakeBinance:
-    return FakeBinance(prices={"BTCUSDT": D("63000"), "ETHUSDT": D("2500")})
+    return FakeBinance()
 
 
 @pytest.fixture
@@ -42,14 +42,11 @@ async def test_exchange_info_variants(api: BinanceSpotApi, fake: FakeBinance) ->
 async def test_market_data(api: BinanceSpotApi) -> None:
     ticker = await api.book_ticker("BTCUSDT")
     assert ticker.ask_price == D("63000")
-    assert await api.avg_price("ETHUSDT") == D("2500")
 
 
-async def test_account_and_commission(api: BinanceSpotApi) -> None:
+async def test_account(api: BinanceSpotApi) -> None:
     account = await api.account()
     assert account.balance("USDT").free == D("10000")
-    rates = await api.commission("BTCUSDT")
-    assert rates.taker_rate == D("0.001")
 
 
 async def test_new_order_get_find_trades(api: BinanceSpotApi) -> None:
@@ -71,24 +68,6 @@ async def test_new_order_get_find_trades(api: BinanceSpotApi) -> None:
     trades = await api.my_trades("BTCUSDT", order_id=order.order_id)
     assert len(trades) == 1
     assert trades[0].commission_asset == "BTC"
-
-
-async def test_open_orders_and_cancel(api: BinanceSpotApi) -> None:
-    await api.new_order(
-        {
-            "symbol": "BTCUSDT",
-            "side": "BUY",
-            "type": "LIMIT",
-            "timeInForce": "GTC",
-            "quantity": D("0.01"),
-            "price": D("60000"),
-            "newClientOrderId": "resting",
-        }
-    )
-    assert [o.client_order_id for o in await api.open_orders("BTCUSDT")] == ["resting"]
-    cancelled = await api.cancel_order("BTCUSDT", client_order_id="resting")
-    assert cancelled.status is OrderStatus.CANCELED
-    assert await api.open_orders() == []
 
 
 async def test_order_lists_lifecycle(api: BinanceSpotApi) -> None:

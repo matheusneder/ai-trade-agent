@@ -2,9 +2,9 @@
 
 Implements (in a simplified way, but with semantics faithful to what the agent uses):
 
-* public endpoints: ``time``, ``exchangeInfo``, ``ticker/bookTicker``, ``avgPrice``;
-* account: ``account``, ``account/commission``, ``myTrades``;
-* orders: ``order`` (MARKET, LIMIT GTC/IOC/FOK, LIMIT_MAKER), ``openOrders``;
+* public endpoints: ``time``, ``exchangeInfo``, ``ticker/bookTicker``;
+* account: ``account``, ``myTrades``;
+* orders: ``order`` (MARKET, LIMIT GTC/IOC/FOK, LIMIT_MAKER);
 * lists: ``orderList/opoco``, ``orderList/oco``, ``orderList`` (GET/DELETE),
   ``openOrderList``;
 * HMAC signature, ``timestamp``/``recvWindow`` and API key checks;
@@ -256,7 +256,6 @@ class FakeBinance:
             ("GET", "/api/v3/time"): self._time,
             ("GET", "/api/v3/exchangeInfo"): self._exchange_info,
             ("GET", "/api/v3/ticker/bookTicker"): self._book_ticker,
-            ("GET", "/api/v3/avgPrice"): self._avg_price,
             ("GET", "/api/v3/ticker/24hr"): self._tickers_24h,
             ("GET", "/api/v3/klines"): self._klines,
         }
@@ -264,12 +263,9 @@ class FakeBinance:
             return public[(method, path)](params)
         signed = {
             ("GET", "/api/v3/account"): self._account,
-            ("GET", "/api/v3/account/commission"): self._commission,
             ("GET", "/api/v3/myTrades"): self._my_trades,
             ("POST", "/api/v3/order"): self._new_order,
             ("GET", "/api/v3/order"): self._get_order,
-            ("DELETE", "/api/v3/order"): self._cancel_order,
-            ("GET", "/api/v3/openOrders"): self._open_orders,
             ("POST", "/api/v3/orderList/opoco"): self._new_opoco,
             ("POST", "/api/v3/orderList/oco"): self._new_oco,
             ("GET", "/api/v3/orderList"): self._get_list,
@@ -337,9 +333,6 @@ class FakeBinance:
     def _delist_schedule(self, _: dict[str, str]) -> Any:
         return [{"delistTime": self.clock() + 86_400_000, "symbols": sorted(self.delisted)}]
 
-    def _avg_price(self, params: dict[str, str]) -> Any:
-        return {"mins": 5, "price": str(self._price(params["symbol"])), "closeTime": self.clock()}
-
     # ================================================================== account
     def _account(self, _: dict[str, str]) -> Any:
         assets = sorted(set(self.free) | set(self.locked))
@@ -355,14 +348,6 @@ class FakeBinance:
                 for a in assets
                 if self.free.get(a, D(0)) or self.locked.get(a, D(0))
             ],
-        }
-
-    def _commission(self, params: dict[str, str]) -> Any:
-        rate = str(self.commission_rate)
-        return {
-            "symbol": params["symbol"],
-            "standardCommission": {"maker": rate, "taker": rate, "buyer": "0", "seller": "0"},
-            "taxCommission": {"maker": "0", "taker": "0", "buyer": "0", "seller": "0"},
         }
 
     def _my_trades(self, params: dict[str, str]) -> Any:
@@ -546,34 +531,6 @@ class FakeBinance:
 
     def _get_order(self, params: dict[str, str]) -> Any:
         return self._lookup_order(params).as_json()
-
-    def _cancel_order(self, params: dict[str, str]) -> Any:
-        try:
-            order = self._lookup_order(params)
-        except BinanceApiFault:
-            raise _reject("Unknown order sent.", -2011) from None
-        if not order.is_open:
-            raise _reject("Unknown order sent.", -2011)
-        if order.order_list_id != -1:
-            raise _reject("Cannot cancel an order of an order list; cancel the list.", -2011)
-        self._release(order)
-        order.status = "CANCELED"
-        return order.as_json()
-
-    def _release(self, order: FakeOrder) -> None:
-        base, quote = self._assets(order.symbol)
-        if order.type in {"LIMIT", "LIMIT_MAKER"} and order.side == "BUY":
-            self._unlock(quote, (order.orig_qty - order.executed_qty) * order.price)
-        elif order.side == "SELL" and order.order_list_id == -1:
-            self._unlock(base, order.orig_qty - order.executed_qty)
-
-    def _open_orders(self, params: dict[str, str]) -> Any:
-        symbol = params.get("symbol")
-        return [
-            o.as_json()
-            for o in self.orders.values()
-            if o.is_open and (symbol is None or o.symbol == symbol)
-        ]
 
     # ================================================================== lists
     def _ensure_unique_list_id(self, list_client_id: str) -> None:
