@@ -160,13 +160,12 @@ def select_universe(
             tier = Tier.CORE
         else:
             rank += 1
-            tier = (
-                Tier.LARGE
-                if rank <= config.large_rank
-                else Tier.MID
-                if rank <= config.mid_rank
-                else Tier.SMALL
-            )
+            if rank <= config.large_rank:
+                tier = Tier.LARGE
+            elif rank <= config.mid_rank:
+                tier = Tier.MID
+            else:
+                tier = Tier.SMALL
         members.append(
             UniverseMember(
                 symbol=symbol,
