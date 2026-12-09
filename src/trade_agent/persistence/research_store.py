@@ -20,6 +20,9 @@ from trade_agent.persistence.models import (
 from trade_agent.research.llm import BudgetExceededError, LlmUsage
 from trade_agent.research.models import NewsCategory, NewsItem, Severity, StoredNews, Triage
 
+_BUDGET_LOCK = text("SELECT pg_advisory_xact_lock(824172001)")
+"""Serializes the budget checkpoints between the agent and the manual research CLI."""
+
 
 @dataclass(frozen=True, slots=True)
 class ReportEntry:
@@ -53,6 +56,11 @@ def _to_news(record: NewsItemRecord) -> StoredNews:
     )
 
 
+def _budget_day(key: str) -> datetime:
+    """The UTC day of a ``research.budget.<date>`` checkpoint."""
+    return datetime.fromisoformat(key.removeprefix("research.budget.")).replace(tzinfo=UTC)
+
+
 class ResearchStore:
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -64,7 +72,7 @@ class ResearchStore:
         now = now or day
         key, token = f"research.budget.{day.date().isoformat()}", uuid4().hex
         async with self.db.session() as session:
-            await session.execute(text("SELECT pg_advisory_xact_lock(824172001)"))
+            await session.execute(_BUDGET_LOCK)
             record = await session.get(CheckpointRecord, key)
             reserved = dict(record.value) if record else {}
             outstanding = await session.scalars(
@@ -75,13 +83,13 @@ class ResearchStore:
                     LlmUsageRecord.at >= day, LlmUsageRecord.at < day + timedelta(days=1)
                 )
             )
+            reservations = (
+                self._reservation(pending.key, value)
+                for pending in outstanding
+                for value in pending.value.values()
+            )
             committed = Decimal(spent or 0) + sum(
-                (
-                    self._reservation(pending.key, v)[0]
-                    for pending in outstanding
-                    for v in pending.value.values()
-                    if now < self._reservation(pending.key, v)[1] + timedelta(hours=24)
-                ),
+                (held for held, created in reservations if now < created + timedelta(hours=24)),
                 Decimal(0),
             )
             if committed + amount > daily:
@@ -99,8 +107,7 @@ class ResearchStore:
             return Decimal(value["amount"]), datetime.fromisoformat(value["created_at"])
         # Old checkpoints have no creation time. End of their UTC day is a conservative
         # upper bound; never expire an old reservation earlier than its actual 24h TTL.
-        day = datetime.fromisoformat(key.removeprefix("research.budget.")).replace(tzinfo=UTC)
-        return Decimal(value), day + timedelta(days=1)
+        return Decimal(value), _budget_day(key) + timedelta(days=1)
 
     @staticmethod
     def _accounting_row(token: str, day: datetime, amount: Decimal, purpose: str) -> LlmUsageRecord:
@@ -121,7 +128,7 @@ class ResearchStore:
         """Atomically charge estimates before releasing expired reservations, once only."""
         expired: list[str] = []
         async with self.db.session() as session:
-            await session.execute(text("SELECT pg_advisory_xact_lock(824172001)"))
+            await session.execute(_BUDGET_LOCK)
             records = await session.scalars(
                 select(CheckpointRecord).where(CheckpointRecord.key.startswith("research.budget."))
             )
@@ -131,9 +138,7 @@ class ResearchStore:
                     amount, created = self._reservation(record.key, value)
                     if now < created + timedelta(hours=24):
                         continue
-                    day = datetime.fromisoformat(
-                        record.key.removeprefix("research.budget.")
-                    ).replace(tzinfo=UTC)
+                    day = _budget_day(record.key)
                     session.add(self._accounting_row(token, day, amount, "reservation_expired"))
                     session.add(
                         CheckpointRecord(
@@ -159,7 +164,7 @@ class ResearchStore:
         if not settled_usd.is_finite() or settled_usd < 0 or not reason.strip():
             raise ValueError("a finite nonnegative settled amount and an audit reason are required")
         async with self.db.session() as session:
-            await session.execute(text("SELECT pg_advisory_xact_lock(824172001)"))
+            await session.execute(_BUDGET_LOCK)
             record = await session.get(CheckpointRecord, f"research.settlement.{token}")
             if record is None:
                 raise ValueError("unknown expired reservation")
@@ -185,7 +190,7 @@ class ResearchStore:
 
     async def release_budget(self, reservation: tuple[str, str]) -> None:
         async with self.db.session() as session:
-            await session.execute(text("SELECT pg_advisory_xact_lock(824172001)"))
+            await session.execute(_BUDGET_LOCK)
             record = await session.get(CheckpointRecord, reservation[0])
             if record is not None:
                 reserved = dict(record.value)
