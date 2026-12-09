@@ -73,7 +73,7 @@ Other API points:
 
 | Environment | URL | Use |
 |-------------|-----|-----|
-| **Spot Testnet** | `testnet.binance.vision` | Validate order types, errors and filters (spike and `pytest -m live`). Prices and liquidity are not realistic, and the history is short (about 20 days): the signals need 201 candles and the universe 30 days, so the decision cycle does not run there |
+| **Spot Testnet** | `testnet.binance.vision` | Validate order types, errors and filters (`pytest -m live`). Prices and liquidity are not realistic, and the history is short (about 20 days): the signals need 201 candles and the universe 30 days, so the decision cycle does not run there |
 | **Demo Mode** | REST `demo-api.binance.com`, WS API `demo-ws-api.binance.com` | *Paper trading* with real market data and the same API. It is where the agent runs today (`TA_BINANCE_ENV=demo`) |
 | **Production** | `api.binance.com` | Not used yet. Orders require `--confirm-prod` in the CLI (doc 04) |
 
@@ -107,7 +107,7 @@ Checked on 2026-11-19, in the official documentation and on the live endpoints (
 
 ## 3. Confirmed behaviors
 
-**Spot Testnet, 2026-09-28** (`scripts/spike_opoco.py`, BTCUSDT): 19 out of 19 checks passed. Tested: OPOCO with a `LIMIT FOK` buy, `TAKE_PROFIT` with activation and trailing and a fixed `STOP_LOSS`, the variant with a trailing-only `STOP_LOSS`, the non-executable FOK (entry `EXPIRED`, legs not armed), the standalone OCO with lookup and cancellation, and the User Data Stream over the WebSocket API. The *live* test (open, arm, adjust and close) also passed on Testnet.
+**Spot Testnet, 2026-09-28** (OPOCO spike script, BTCUSDT): 19 out of 19 checks passed. Tested: OPOCO with a `LIMIT FOK` buy, `TAKE_PROFIT` with activation and trailing and a fixed `STOP_LOSS`, the variant with a trailing-only `STOP_LOSS`, the non-executable FOK (entry `EXPIRED`, legs not armed), the standalone OCO with lookup and cancellation, and the User Data Stream over the WebSocket API. The *live* test (open, arm, adjust and close) also passed on Testnet.
 
 **Demo Mode, since 2026-09-29:** the agent opens and protects real *paper trading* positions with OPOCO. The protected quantity is the one received after the fee, rounded down to `LOT_SIZE` (e.g. 25.10487 received and 25.104 protected). That confirms the OPO semantics with the fee charged in the base asset.
 
@@ -119,7 +119,7 @@ Findings the code handles:
 4. **`contingencyType` comes back as `"OTO"` on an OPOCO list.** It is informational only: no logic depends on that field.
 5. **The received balance stays locked by the OCO** (`locked`, not `free`). What was received is measured from the fills, not from the free balance.
 
-`scripts/spike_opoco.py` repeats these checks in a new environment and refuses the `prod` environment (README).
+The spike script was removed in PR #85. To repeat these checks in a new environment, recover it with `git show 3c02070:scripts/spike_opoco.py` (it refuses the `prod` environment).
 
 ## 4. Data sources
 

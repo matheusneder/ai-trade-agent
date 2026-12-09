@@ -116,7 +116,7 @@ src/trade_agent/
 lab/
   walk_forward.py         # per-window backtests in Freqtrade (Docker), with hyperopt in training
   freqtrade/              # docker-compose and the "shell" strategy that imports trade_agent.signals
-scripts/                  # spike_opoco.py, grafana_dashboards.py, signoz_dashboards.py, tape_export.py
+scripts/                  # grafana_dashboards.py, signoz_dashboards.py, tape_export.py
 evals/analyst/            # labeled cases to evaluate the analyst (D-021)
 config/
   profiles.yaml           # profiles (§8)
